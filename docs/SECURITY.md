@@ -1,0 +1,76 @@
+# Security review and operating model
+
+## Baseline: 2026-12-01
+
+Review of source, active systemd configuration, Nginx routing and aggregate schema
+metadata. No exploit requests were sent to production. Baseline database: one
+account, two rooms. Do not copy account contents or canvas data into this document.
+
+| Severity | Finding | Source evidence / consequence |
+| --- | --- | --- |
+| Critical | Known JWT fallback is active | server.js:16; active process has no JWT_SECRET. Forged identity is possible. |
+| Critical | Unauthenticated socket writes and clears | connection/join/draw/clear handlers have no session or owner checks. |
+| High | Malformed packets can reject async handlers | Destructuring null, fractional rows and unchecked pixel entries can throw. |
+| High | No application flood or capacity budgets | Login bcrypt work, rooms, socket batches, cached rooms and chat are unbounded. |
+| High | Cross-origin socket access | Wildcard origin; no handshake identity binding. |
+| High | Lost collaborative edits | No operation version, sender acknowledgement or conditional undo. |
+| High | Acknowledged-by-UI work is not durable | Thirty-second full-state save, no flush/close on termination. |
+| Medium | Perpetual bearer tokens in localStorage | No expiry, revocation or server logout. |
+| Medium | Client controls attribution | Chat and cursor names are supplied by the caller. |
+| Medium | Full room states in unpaginated gallery | All room canvases returned on every gallery request. |
+| Medium | SQLite integrity/recovery is incomplete | No migrations, explicit foreign-key enforcement, WAL or backup procedure. |
+| Medium | Weak input/account policy | Missing type, integer, length, username and password constraints; login enumerates accounts. |
+| Medium | Incomplete release assurance | No project tests or CI; runtime user shares the VPS owner's identity. |
+
+## Threat model
+
+Internet visitors, malicious registered accounts and cross-origin pages are
+untrusted. The authoritative boundary is HTTP/Socket.IO -> application validation
+-> database transaction, never the React interface. Highest baseline risks are
+spoofed identity, artwork tampering and resource exhaustion. A complete compromise
+exposes account hashes, saved artwork, memberships and live chat; shared VPS
+identity increases its potential impact. Financial exposure is not quantified.
+
+Use random revocable session cookies with hashed storage, HttpOnly/SameSite/Secure
+in production, exact Origin checks and CSRF tokens. Socket identity comes from the
+same cookie and CSRF handshake and is revalidated on mutations. Room IDs are not
+credentials. Invitation capabilities are hashed, expire, can be revoked and are
+exchanged from URL fragments. Private responses are never cached or indexed.
+
+Bound bodies, coordinates, color syntax, operations, rooms, snapshots, participants,
+chat history, rate-limit maps and concurrent password hashing. Store each accepted
+operation atomically with canvas revision before broadcasting to every client.
+Conditional undo changes only pixels still owned by that operation.
+
+## Detection and response
+
+Readiness checks database access. Structured security events exclude passwords,
+cookies, CSRF values, invite tokens, chat and artwork. Investigate repeated 429s,
+rejected socket packets, database errors and abnormal restarts. These signals need
+an operator/monitor; logs alone do not constitute an alerting service.
+
+For suspected account/session compromise: restrict this vhost, revoke sessions
+and invitations, preserve restricted database/log evidence, restore reviewed code,
+and verify access controls on an isolated copy. For artwork corruption: stop
+mutations, take a consistent snapshot, inspect room revisions/snapshots and restore
+with the owner. Never restore an old database over the live one without preserving
+the newer state. Notification obligations require a separate incident assessment.
+
+Before deployment, rehearse: revoke a synthetic user's session with an open socket;
+attempt an unauthorized private-room read; restart an isolated service after an
+acknowledged edit and recover the same revision. Record actual results in RELEASE.md.
+
+## Dependencies and perimeter
+
+Nginx and the existing Cloudflare configuration remain the public perimeter. Keep
+the application loopback-only, trust forwarded identity only from the local proxy
+and retain container-socket denials. Cloudflare, Nginx and browser-supplied headers
+do not replace application authorization. No new external data vendor is added.
+
+Reference guidance: [Express production security](https://expressjs.com/en/advanced/best-practice-security/),
+[Socket.IO middleware](https://socket.io/docs/v4/middlewares/),
+[Socket.IO server options](https://socket.io/docs/v4/server-options/).
+
+This document records the baseline and intended controls. Completed fixes and
+verification evidence belong in the release record; it is not a claim that the
+application has no remaining vulnerabilities.

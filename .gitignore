@@ -40,3 +40,12 @@ canvas_state.json
 # OS files
 .DS_Store
 Thumbs.db
+
+# Local verification and release artifacts
+.preview-dist/
+.artifacts/
+.releases/
+playwright-report/
+test-results/
+*.bak-*
+database.sqlite-*
