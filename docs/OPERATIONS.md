@@ -3,6 +3,13 @@
 Pixel Art retains its existing domain and Cloudflare Tunnel route. The Tunnel's
 catch-all forwards HTTPS to local Nginx. Only this project's vhost is changed.
 The origin guard accepts the existing trusted local/Cloudflare proxy networks.
+HTML responses have one `Cache-Control: no-cache, no-transform` header. This
+prevents incompatible automatic script insertion on this hostname and keeps
+`script-src 'self'` strict. Per Cloudflare's documented behavior, JavaScript
+Detection results are missing on these HTML responses; zone request protections
+and Tunnel routing are not reconfigured. See [JavaScript Detections](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/javascript-detections/)
+and [automatic analytics injection](https://developers.cloudflare.com/web-analytics/get-started/).
+API no-store and immutable asset policies are passed through independently.
 
 ## Runtime boundaries
 

@@ -39,10 +39,27 @@ extended JavaScript/TypeScript security queries. It has no deploy credentials.
 
 ## Public release
 
-Publication and source identity are recorded here after the isolated checks and
-safe production cutover. Existing accounts/artwork must retain matching aggregate
-counts and protected data digests. Production verification uses anonymous reads;
-existing accounts and artwork are never test fixtures.
+Application source: `4cd015b0f148b5a9f239952ec073c217fe27111d`.
+Root-owned release: `/opt/pixel-art/releases/4cd015b0f148b5a9f239952ec073c217fe27111d`.
+The final proxy template and deployment guard handling are tracked in `ops/`.
+
+- Production cutover completed after a quiet legacy window and a verified backup.
+- Protected before/after record digests matched; **1 account and 2 rooms preserved**.
+- SQLite integrity is `ok`; foreign-key check reports zero errors.
+- Public root/API return HTTP 200 through Cloudflare; readiness reports 2.0.0.
+- Direct-IP origin access is HTTP 403. Ordinary unrelated VPS users cannot open
+  the private socket. TCP port 3000 no longer listens.
+- Runtime is `pixelart:pixelart`, private network, AF_UNIX only; data directory is
+  0700, database 0600, socket 0660 with an explicit Nginx-user ACL. No restarts
+  were observed during release verification.
+- Backup and readiness timers are enabled; an actual backup and readiness job ran
+  successfully. Two recovery snapshots were verified after cutover.
+- Desktop/mobile checks on the real public domain passed with **zero browser
+  errors**, an anonymous read-only room socket and no mobile overflow. No
+  production account login or drawing mutation was used for verification.
+- The final Nginx policy emits one copy of each security/cache header. HTML uses
+  `no-transform` to avoid incompatible edge-injected scripts while retaining
+  strict `script-src 'self'`. API `no-store` and immutable asset caching remain.
 
 ## Remaining limits
 

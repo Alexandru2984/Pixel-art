@@ -49,6 +49,16 @@ try:
 except KeyError:
     run('useradd', '--system', '--user-group', '--home-dir', '/var/lib/pixel-art', '--no-create-home', '--shell', '/usr/sbin/nologin', 'pixelart')
     account = pwd.getpwnam('pixelart')
+previous = base.joinpath('current').resolve() if base.joinpath('current').is_symlink() else None
+old_database = state / 'database.sqlite' if (state / 'database.sqlite').exists() else repo / 'backend/database.sqlite'
+if previous is None:
+    assert not connected(), 'Active legacy clients: postpone cutover'
+    # The legacy implementation writes cached canvases every 30 seconds.
+    for _ in range(31):
+        assert not connected(), 'A legacy client connected: postpone cutover'
+        time.sleep(1)
+
+
 assert not release.exists(), 'This release is already installed'
 release.parent.mkdir(parents=True, exist_ok=True)
 shutil.copytree(stage, release)
@@ -60,21 +70,13 @@ for root, dirs, files in os.walk(release):
             os.chown(file, 0, 0)
             file.chmod(file.stat().st_mode & ~0o022)
 
-previous = base.joinpath('current').resolve() if base.joinpath('current').is_symlink() else None
-old_database = state / 'database.sqlite' if (state / 'database.sqlite').exists() else repo / 'backend/database.sqlite'
-if previous is None:
-    assert not connected(), 'Active legacy clients: postpone cutover'
-    # The legacy implementation writes cached canvases every 30 seconds.
-    for _ in range(31):
-        assert not connected(), 'A legacy client connected: postpone cutover'
-        time.sleep(1)
-
 old_vhost = vhost.read_bytes()
 old_unit = Path('/etc/systemd/system/' + service).read_bytes()
+old_guard = guard.read_bytes() if guard.exists() else None
 networks = re.findall(r'^\s*set_real_ip_from\s+([^;]+);', Path('/etc/nginx/conf.d/cloudflare-realip.conf').read_text(), re.M)
 assert networks, 'Trusted proxy network list is unavailable'
 trusted = [str(ipaddress.ip_network(n.strip(), strict=False)) for n in networks]
-guard_text = "map $http_upgrade $pixel_art_connection_upgrade { default upgrade; '' close; }\n" + 'geo $realip_remote_addr $pixel_art_origin_allowed {\n default 0;\n' + ''.join(' ' + n + ' 1;\n' for n in trusted) + '}\n'
+guard_text = "map $http_upgrade $pixel_art_connection_upgrade { default upgrade; '' close; }\nmap $upstream_http_content_type $pixel_art_html_cache_control { default $upstream_http_cache_control; ~*^text/html \"no-cache, no-transform\"; }\n" + 'geo $realip_remote_addr $pixel_art_origin_allowed {\n default 0;\n' + ''.join(' ' + n + ' 1;\n' for n in trusted) + '}\n'
 
 run('systemctl', 'stop', service)
 try:
@@ -112,7 +114,10 @@ except Exception:
     # Retain the current database for recovery; never restore over newer writes.
     subprocess.run(['systemctl', 'stop', service])
     vhost.write_bytes(old_vhost)
-    guard.unlink(missing_ok=True)
+    if old_guard is None:
+        guard.unlink(missing_ok=True)
+    else:
+        guard.write_bytes(old_guard)
     if previous is not None:
         candidate = base / 'rollback'
         candidate.symlink_to(previous)
