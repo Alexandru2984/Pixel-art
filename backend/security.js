@@ -106,6 +106,35 @@ class Limiter {
     return b.count <= maximum;
   }
 }
+// Store adapter keeps HTTP source bookkeeping bounded, including during floods.
+class HttpRateStore {
+  localKeys = true;
+  constructor(capacity = 4096) {
+    this.limiter = new Limiter(capacity);
+  }
+  init(options) {
+    this.windowMs = options.windowMs;
+  }
+  async increment(key) {
+    assert(
+      this.limiter.allow(key, Number.MAX_SAFE_INTEGER, this.windowMs),
+      "Too many requests. Please try again later.",
+      429,
+    );
+    const bucket = this.limiter.buckets.get(key);
+    return { totalHits: bucket.count, resetTime: new Date(bucket.until) };
+  }
+  async decrement(key) {
+    const bucket = this.limiter.buckets.get(key);
+    if (bucket) bucket.count = Math.max(0, bucket.count - 1);
+  }
+  async resetKey(key) {
+    this.limiter.buckets.delete(key);
+  }
+  shutdown() {
+    this.limiter.buckets.clear();
+  }
+}
 function readCanvas(room) {
   const length = integer(room.width, 16, 128) * integer(room.height, 16, 128);
   let state, versions;
@@ -147,5 +176,6 @@ module.exports = {
   cookieToken,
   clientIp,
   Limiter,
+  HttpRateStore,
   readCanvas,
 };

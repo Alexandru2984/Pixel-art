@@ -5,6 +5,7 @@ const path = require("node:path");
 const { existsSync, readFileSync } = require("node:fs");
 const { randomUUID } = require("node:crypto");
 const bcrypt = require("bcrypt");
+const { rateLimit, ipKeyGenerator } = require("express-rate-limit");
 const { openDatabase } = require("./storage");
 const { createDomain } = require("./domain");
 const { attachRealtime } = require("./realtime");
@@ -58,7 +59,8 @@ function createApplication(options = {}) {
     app,
   );
   server.maxConnections = 256;
-  const limiter = new S.Limiter();
+  const limiter = new S.Limiter(),
+    httpRateStore = new S.HttpRateStore();
   let closing = false,
     passwordWork = 0,
     dummyHash;
@@ -141,6 +143,21 @@ function createApplication(options = {}) {
       res.set("X-Robots-Tag", "noindex, nofollow");
     next();
   });
+  app.use(
+    rateLimit({
+      windowMs: 60000,
+      limit: 600,
+      store: httpRateStore,
+      keyGenerator: (req) => ipKeyGenerator(clientIp(req)),
+      standardHeaders: "draft-8",
+      legacyHeaders: false,
+      handler: (_req, res) => {
+        res.set("Cache-Control", "no-store").status(429).json({
+          error: "Too many requests. Please try again later.",
+        });
+      },
+    }),
+  );
   app.use("/api", (req, _res, next) => {
     try {
       assert(!closing, "Restart in progress", 503);
@@ -651,20 +668,24 @@ function createApplication(options = {}) {
         }),
       );
     if (status === 429) res.set("Retry-After", "60");
-    res.status(status).json({
-      error:
-        error instanceof Problem
-          ? error.message
-          : status === 413
-            ? "Request is too large."
-            : status === 400
-              ? "Invalid JSON request."
-              : "The request could not be completed.",
-    });
+    res
+      .set("Cache-Control", "no-store")
+      .status(status)
+      .json({
+        error:
+          error instanceof Problem
+            ? error.message
+            : status === 413
+              ? "Request is too large."
+              : status === 400
+                ? "Invalid JSON request."
+                : "The request could not be completed.",
+      });
   });
   async function close() {
     closing = true;
     clearInterval(maintenance);
+    httpRateStore.shutdown();
     await new Promise((resolve) => io.close(resolve));
     if (server.listening) await new Promise((resolve) => server.close(resolve));
     store.close();

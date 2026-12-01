@@ -2,7 +2,7 @@
 const { test } = require("node:test");
 const A = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
-const { mkdtempSync, rmSync } = require("node:fs");
+const { mkdtempSync, rmSync, writeFileSync } = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
@@ -11,8 +11,13 @@ const { createApplication } = require("../application");
 const { openDatabase } = require("../storage");
 const S = require("../security");
 const origin = "http://pixel.test";
-async function fixture(t, database = ":memory:") {
-  const instance = createApplication({ database, origin, bcryptRounds: 4 });
+async function fixture(t, database = ":memory:", options = {}) {
+  const instance = createApplication({
+    database,
+    origin,
+    bcryptRounds: 4,
+    ...options,
+  });
   await instance.ready;
   await new Promise((resolve) =>
     instance.server.listen(0, "127.0.0.1", resolve),
@@ -120,6 +125,47 @@ test("security primitives reject malformed data and bound identities", () => {
   A.equal(limit.allow("b", 1), true);
   A.equal(limit.allow("c", 1), false);
   A.equal(limit.buckets.size, 2);
+});
+test("HTTP rate budgets cover HTML and static files, group IPv6 and bound memory", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pixel-http-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(path.join(dir, "index.html"), "<title>Pixel Art</title>");
+  writeFileSync(path.join(dir, "robots.txt"), "User-agent: *");
+  const f = await fixture(t, ":memory:", { frontend: dir });
+  for (let i = 0; i < 600; i++) {
+    const r = await f.request(
+      i % 2 ? "/demo" : "/robots.txt",
+      "GET",
+      undefined,
+      null,
+      {
+        "X-Real-IP": i % 2 ? "2001:db8:abcd:1200::1" : "2001:db8:abcd:12ff::2",
+      },
+    );
+    A.equal(r.status, 200);
+  }
+  for (const route of ["/api/session", "/robots.txt", "/demo"]) {
+    const r = await f.request(route, "GET", undefined, null, {
+      "X-Real-IP": "2001:db8:abcd:1201::3",
+    });
+    A.equal(r.status, 429);
+    A.equal(r.headers.get("cache-control"), "no-store");
+    A.equal(r.headers.get("x-content-type-options"), "nosniff");
+    A.ok(Number(r.headers.get("retry-after")) > 0);
+  }
+  A.equal((await f.request("/api/health")).status, 200);
+  const store = new S.HttpRateStore(2);
+  store.init({ windowMs: 60000 });
+  A.equal((await store.increment("a")).totalHits, 1);
+  A.equal((await store.increment("b")).totalHits, 1);
+  await A.rejects(store.increment("c"), { status: 429 });
+  A.equal(store.limiter.buckets.size, 2);
+  await store.decrement("a");
+  A.equal((await store.increment("a")).totalHits, 1);
+  await store.resetKey("a");
+  A.equal((await store.increment("c")).totalHits, 1);
+  store.shutdown();
+  A.equal(store.limiter.buckets.size, 0);
 });
 test("legacy migration preserves synthetic accounts and grid artwork", () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "pixel-migrate-")),

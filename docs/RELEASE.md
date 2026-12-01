@@ -4,7 +4,7 @@ Date: 2026-12-02 (Europe/Bucharest).
 
 ## Completed local verification
 
-- 16 backend integration/security cases, using temporary databases and ports.
+- 17 backend integration/security cases, using temporary databases and ports.
 - 6 drawing-engine cases, including full 128×128 fill and non-square rotation.
 - 3 black-box operating checks: consistent WAL backup/14-copy retention, clean
   startup/shutdown through a permission-restricted Unix socket, and refusal to
@@ -27,6 +27,11 @@ hashed sessions, strict cookie/origin/CSRF checks, identity-bound socket access,
 room/member roles, owner controls, validated and bounded packets, operation
 idempotency, conditional undo, atomic durable writes, bounded retention and
 resource limits. Invalid/missing acknowledgements also consume flood budgets.
+All HTTP routes, including static files and HTML, also have a 600-request/minute
+source budget with IPv6 subnet grouping and a capacity-limited store. API and
+authentication limits remain stricter. Rate-limit and other error responses
+cannot be cached. A regression case exhausts the real HTML/static budget and
+verifies that changing the route or IPv6 host address does not evade it.
 
 The executable external tracker is replaced with first-party minimal visit
 requests to the existing self-hosted property. Account/room routes, identifiers,
@@ -39,8 +44,9 @@ extended JavaScript/TypeScript security queries. It has no deploy credentials.
 
 ## Public release
 
-Application source: `4cd015b0f148b5a9f239952ec073c217fe27111d`.
-Root-owned release: `/opt/pixel-art/releases/4cd015b0f148b5a9f239952ec073c217fe27111d`.
+Current application source is recorded in `/opt/pixel-art/current/release.json`;
+each root-owned release lives under `/opt/pixel-art/releases/<commit>`.
+The initial studio cutover used `4cd015b0f148b5a9f239952ec073c217fe27111d`.
 The final proxy template and deployment guard handling are tracked in `ops/`.
 
 - Production cutover completed after a quiet legacy window and a verified backup.
