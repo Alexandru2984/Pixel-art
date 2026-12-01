@@ -52,8 +52,73 @@ capture. Do not force a cutover during active drawing.
 `pixel-art-backup.timer` takes a daily consistent SQLite backup and checks integrity.
 Fourteen local snapshots are retained in `/srv/backups/pixelart/snapshots/`.
 The initial legacy baseline is preserved separately in the same backup root.
-The application cannot read its backups. These are local recovery copies; an
-encrypted offsite destination has not been configured by this change.
+The application cannot read its backups. A shared file lock prevents local
+rotation from removing a snapshot while the offsite worker stages its copy.
+
+### Encrypted Google Drive recovery
+
+The existing `gdrive-vps-crypt` remote wraps `gdrive:VPS-Backups-Encrypted`.
+Pixel Art exclusively uses `gdrive-vps-crypt:apps/pixel-art/`, with `snapshots/`
+and `metadata/latest.json`. Content, filenames and directories are encrypted
+before transfer. No plaintext database, credential file or encryption key is
+uploaded. Credentials are excluded from Git and from the app runtime.
+
+`sudo python3 -B ops/configure-offsite.py` imports only the existing Drive and
+crypt sections into `/var/lib/pixel-art-offsite/rclone.conf`, owned by root with
+0600 permissions inside a 0700 directory. The private copy can refresh its OAuth
+token without writing to other projects' rclone configuration. Existing keys
+are preserved; `--refresh-auth` imports renewed Drive authorization only when
+the encryption parameters match. Never print this file or commit it.
+The copied OAuth credential retains the source remote's provider permissions;
+the project-specific path guards do not change Google's account permissions.
+
+`pixel-art-backup.service` starts `pixel-art-offsite.service` after a successful
+local backup. `pixel-art-offsite.timer` also retries every six hours. The worker
+stages only the newest completed snapshot and rejects recovery points older
+than 36 hours. It performs an immutable copy, `rclone cryptcheck`, a fresh
+download, SHA-256 comparison, SQLite integrity/foreign-key checks and a session/
+invitation revocation rehearsal on the disposable downloaded database. The live
+database is inaccessible to this worker. Local backup rotation never waits for
+network operations. Concurrent uploads are prevented by a private lock.
+
+Only after those checks pass does retention reduce matching timestamped files to
+30 active remote recovery points. Unrecognized files and other project paths are
+untouched. Older points move to Google Drive trash, whose retention also applies;
+there is no remote `sync`, recursive purge or permanent deletion. A failed copy,
+check or restore leaves the previous local success record unchanged and cannot
+trigger retention. See [rclone crypt](https://rclone.org/crypt/),
+[cryptcheck](https://rclone.org/commands/rclone_cryptcheck/) and
+[Drive trash behavior](https://rclone.org/drive/#deleting-files).
+
+The network-enabled worker has no capabilities, read-only system files, a
+read-only bind mount of completed snapshots, private temporary storage and
+bounded memory/CPU/tasks. It cannot reach the live database, app socket, user
+homes or container sockets. Its only writable persistent directory is its
+private state, which contains credentials and `last-success.json`.
+`pixel-art-offsite-check.timer` checks both the backup and verification age
+hourly. Failures are visible in systemd/journal; no external notification service
+is configured. A healthy local record proves the last completed check, not
+continuous availability of the provider between checks.
+
+After initial setup/deployment, verify the real services:
+
+```sh
+sudo systemctl start pixel-art-backup.service
+sudo systemctl start pixel-art-offsite.service
+sudo systemctl start pixel-art-offsite-check.service
+sudo systemctl list-timers 'pixel-art-*'
+```
+
+Keep the existing crypt passwords/configuration in a separate secure recovery
+location outside this VPS. Losing those keys makes the Drive copies unreadable;
+the cloud backups deliberately do not contain their own decryption keys.
+
+To retrieve a recovery point on a trusted machine with the existing crypt
+configuration, first list `gdrive-vps-crypt:apps/pixel-art/snapshots`, then download
+one exact timestamped filename with `rclone copyto` into a private directory.
+Read `metadata/latest.json` for the latest verified filename, SHA-256 and release
+commit; recompute the downloaded file's hash before proceeding. The metadata and
+database must come through the crypt remote, not the underlying raw Drive path.
 
 To restore: stop Pixel Art; preserve the current database with the backup helper;
 restore a chosen snapshot to a **new** file and run `PRAGMA integrity_check` and
@@ -61,6 +126,13 @@ restore a chosen snapshot to a **new** file and run `PRAGMA integrity_check` and
 set `pixelart:pixelart` ownership and 0600 permissions, then atomically replace the
 stopped database, removing only its stopped WAL/SHM sidecars. Restart and verify
 readiness and counts. Never restore only the main file while the service is running.
+
+The six isolated offsite tests use actual rclone encryption on a temporary local
+backend: successful round trip, 30-point retention and path isolation, revoked
+restore sessions, damaged download, network failure, plaintext/unsafe config
+rejection, stale recovery checks and snapshot/rotation locking. They never use
+real cloud credentials or production data:
+`python3 -B ops/test_offsite.py` (requires rclone).
 
 ## Rollback and incidents
 

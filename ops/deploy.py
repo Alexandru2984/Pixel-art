@@ -104,10 +104,13 @@ try:
     run('curl', '--unix-socket', '/run/pixel-art/server.sock', '--fail', '--silent', '--show-error', 'http://localhost/api/health')
     assert signature(database) == before, 'Migration changed existing account/artwork data'
     run('systemctl', 'reload', 'nginx')
-    for name in ['pixel-art-backup.service','pixel-art-backup.timer','pixel-art-health.service','pixel-art-health.timer']:
+    for name in ['pixel-art-backup.service','pixel-art-backup.timer','pixel-art-health.service','pixel-art-health.timer',
+                 'pixel-art-offsite.service','pixel-art-offsite.timer','pixel-art-offsite-check.service','pixel-art-offsite-check.timer']:
         shutil.copy2(release / 'ops' / name, Path('/etc/systemd/system') / name)
     run('systemctl', 'daemon-reload')
     run('systemctl', 'enable', '--now', 'pixel-art-backup.timer', 'pixel-art-health.timer')
+    if Path('/var/lib/pixel-art-offsite/rclone.conf').is_file():
+        run('systemctl', 'enable', '--now', 'pixel-art-offsite.timer', 'pixel-art-offsite-check.timer')
     run('systemctl', 'start', 'pixel-art-backup.service', 'pixel-art-health.service')
     print('\nPublished ' + revision + '; existing users and rooms preserved')
 except Exception:

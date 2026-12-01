@@ -39,6 +39,10 @@ jobs:
           npm --prefix backend test
           npm --prefix frontend test
           python3 -B ops/test_operations.py
+      - name: Install isolated recovery test dependency
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends rclone
+      - name: Verify encrypted recovery and failure handling without cloud credentials
+        run: python3 -B ops/test_offsite.py
       - name: Lint and source formatting
         run: |
           npm --prefix frontend run lint

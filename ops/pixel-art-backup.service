@@ -1,5 +1,6 @@
 [Unit]
 Description=Consistent Pixel Art Studio database backup
+OnSuccess=pixel-art-offsite.service
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 /opt/pixel-art/current/ops/backup.py

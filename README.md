@@ -41,9 +41,11 @@ bounds. SQLite commits before acknowledgement. Private responses prohibit cachin
 
 Production uses a dedicated account, private Unix socket, root-owned immutable
 releases, a project-private Node 24.23.0 runtime, AppArmor and systemd resource
-limits. Daily consistent local backups retain 14 snapshots; encrypted offsite
-backup is not configured. Readiness is checked every five minutes; notifications
-remain local to systemd/journal.
+limits. Daily consistent local backups retain 14 snapshots. The configured rclone
+crypt remote stores up to 30 active recovery points in Google Drive; each upload
+is checked and the latest database is downloaded for a disposable restore drill.
+Offsite retries run every six hours and freshness is checked hourly. Readiness is
+checked every five minutes; notifications remain local to systemd/journal.
 
 Accounts use a username and password without email recovery. Change password and
 sign out on every device from the account menu. Existing accounts and artwork are

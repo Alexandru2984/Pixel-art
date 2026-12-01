@@ -75,10 +75,11 @@ export default function Privacy() {
           Control disable these visit requests.
         </p>
         <p>
-          Private local database backups are retained for up to 14 snapshots,
-          plus the protected pre-upgrade recovery baseline. Account removal can
-          be requested from the server operator. Backups expire through
-          rotation.
+          Private database backups are retained for up to 14 local snapshots and
+          30 recovery points encrypted before upload to Google Drive, plus the
+          protected local pre-upgrade baseline. Account removal can be requested
+          from the server operator. Older cloud copies move to Google Drive
+          trash; its retention policy also applies.
         </p>
       </section>
       <Link className="text-link" to="/">

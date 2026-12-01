@@ -9,6 +9,9 @@ Date: 2026-12-02 (Europe/Bucharest).
 - 3 black-box operating checks: consistent WAL backup/14-copy retention, clean
   startup/shutdown through a permission-restricted Unix socket, and refusal to
   overwrite regular data files when a socket path is misconfigured.
+- 6 offsite recovery cases with real rclone encryption on a temporary local
+  backend: round trip/retention/isolation, corruption, failed provider, unsafe
+  encryption configuration, stale backups and concurrent snapshot rotation.
 - 11 Chromium product scenarios: search/favorites, local drawing/history/reload,
   keyboard/modal focus, private rooms/invitations/checkpoints, touch controls,
   320px layouts, PNG/project import/export, two authenticated collaborators,
@@ -59,7 +62,8 @@ The final proxy template and deployment guard handling are tracked in `ops/`.
   0700, database 0600, socket 0660 with an explicit Nginx-user ACL. No restarts
   were observed during release verification.
 - Backup and readiness timers are enabled; an actual backup and readiness job ran
-  successfully. Two recovery snapshots were verified after cutover.
+  successfully. The follow-up adds the existing encrypted Google Drive remote,
+  a separate upload worker, six-hour retries and hourly freshness checks.
 - Desktop/mobile checks on the real public domain passed with **zero browser
   errors**, an anonymous read-only room socket and no mobile overflow. No
   production account login or drawing mutation was used for verification.
@@ -70,8 +74,9 @@ The final proxy template and deployment guard handling are tracked in `ops/`.
 ## Remaining limits
 
 This is one VPS and one SQLite writer, with deliberate capacity/rate budgets;
-there is no high-availability claim. Backups are local; encrypted offsite copies
-and external alert delivery are not configured. Account recovery/removal is an
+there is no high-availability claim. Encrypted offsite recovery uses the existing
+Google Drive account; recovery keys must also be kept securely outside the VPS.
+External alert delivery is not configured. Account recovery/removal is an
 operator procedure; no email recovery service was introduced. Browsers can lose
 local drafts if storage is cleared or unavailable, so editable exports remain
 important. Operation history is bounded and transient reconnects reload state.

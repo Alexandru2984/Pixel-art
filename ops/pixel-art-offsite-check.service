@@ -1,0 +1,15 @@
+[Unit]
+Description=Check Pixel Art offsite recovery freshness
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B /opt/pixel-art/current/ops/offsite.py --check
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+InaccessiblePaths=/var/lib/pixel-art /run/pixel-art /var/lib/pixel-art-offsite/rclone.conf
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=

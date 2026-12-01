@@ -47,6 +47,11 @@ paid services or new hosting provider is required.
 
 ## Later product opportunities
 
+The offsite follow-up uses the configured encrypted Google Drive remote, verifies
+each uploaded recovery point with a downloaded restore rehearsal and checks
+freshness independently of application readiness. Local and remote retention are
+separate; network failure cannot prune recovery points.
+
 Animation frames/onion skin, layer collaboration, moderated community challenges,
 sprite-sheet export and a public template library are separate future projects.
 They need format, moderation and resource-budget design before being promised.
