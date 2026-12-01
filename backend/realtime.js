@@ -38,7 +38,7 @@ function attachRealtime(
   io.use((socket, next) => {
     try {
       const s = session(socket.request);
-      assert(io.engine.clientsCount <= 300, "Server is full", 503);
+      assert(io.engine.clientsCount <= 128, "Server is full", 503);
       assert(
         [...io.sockets.sockets.values()].filter(
           (x) => clientIp(x.request) === clientIp(socket.request),
@@ -62,6 +62,19 @@ function attachRealtime(
   function data(roomId) {
     if (!live.has(roomId)) live.set(roomId, { users: new Map(), chat: [] });
     return live.get(roomId);
+  }
+  function broadcast(roomId, event, payload) {
+    for (const socketId of io.sockets.adapter.rooms.get("room:" + roomId) ||
+      []) {
+      const peer = io.sockets.sockets.get(socketId);
+      if (
+        peer &&
+        (peer.conn.writeBuffer.length > 8 ||
+          (peer.conn.transport.socket?.bufferedAmount || 0) > 524288)
+      )
+        peer.disconnect(true);
+    }
+    io.to("room:" + roomId).emit(event, payload);
   }
   function presence(roomId) {
     const d = live.get(roomId);
@@ -180,7 +193,7 @@ function attachRealtime(
       const room = domain.roomFor(packet.roomId, user);
       domain.editable(room);
       const result = domain.paint(user, room, packet);
-      if (!result.duplicate) io.to("room:" + room.id).emit("painted", result);
+      if (!result.duplicate) broadcast(room.id, "painted", result);
       else
         socket.emit("room_state", domain.state(domain.roomFor(room.id, user)));
       return result;
@@ -196,7 +209,7 @@ function attachRealtime(
       const room = domain.roomFor(packet.roomId, user);
       domain.editable(room);
       const result = domain.paint(user, room, packet, packet.target);
-      if (!result.duplicate) io.to("room:" + room.id).emit("painted", result);
+      if (!result.duplicate) broadcast(room.id, "painted", result);
       return result;
     });
     handle("cursor", 1800, (packet, user) => {
@@ -224,13 +237,14 @@ function attachRealtime(
         };
       d.chat.push(entry);
       if (d.chat.length > 50) d.chat.shift();
-      io.to("room:" + room.id).emit("chat_message", entry);
+      broadcast(room.id, "chat_message", entry);
       return {};
     });
     socket.on("disconnect", () => leave(socket));
   });
   return {
     io,
+    broadcast,
     refresh,
     expire() {
       for (const socket of io.sockets.sockets.values())

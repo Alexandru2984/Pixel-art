@@ -1,0 +1,7 @@
+[Unit]
+Description=Check Pixel Art Studio readiness every five minutes
+[Timer]
+OnBootSec=2m
+OnUnitActiveSec=5m
+[Install]
+WantedBy=timers.target

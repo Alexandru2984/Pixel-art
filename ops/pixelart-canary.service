@@ -1,0 +1,54 @@
+[Unit]
+Description=Pixel Art Studio
+After=network.target apparmor.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=pixelart
+Group=pixelart
+WorkingDirectory=/var/lib/pixel-art
+Environment=NODE_ENV=production
+Environment=PUBLIC_ORIGIN=https://pixelart.micutu.com
+Environment=SOCKET_PATH=/run/pixel-art/server.sock
+Environment=DATABASE_PATH=/var/lib/pixel-art/database.sqlite
+ExecStart=/opt/pixel-art/runtime/node-v24.23.0-linux-x64/bin/node /opt/pixel-art/current/backend/server.js
+ExecStartPost=/usr/bin/python3 /opt/pixel-art/current/ops/socket-ready.py
+StateDirectory=pixel-art
+StateDirectoryMode=0700
+RuntimeDirectory=pixel-art
+RuntimeDirectoryMode=0755
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+UMask=0007
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectProc=invisible
+ProtectHostname=true
+ProtectClock=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectKernelLogs=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+InaccessiblePaths=-/srv/canary -/srv/backups -/run/docker.sock -/run/containerd/containerd.sock
+AppArmorProfile=vps-app-deny-container-api
+MemoryHigh=384M
+MemoryMax=512M
+CPUQuota=100%
+TasksMax=64
+LimitNOFILE=2048
+
+[Install]
+WantedBy=multi-user.target

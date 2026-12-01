@@ -33,6 +33,8 @@ function openDatabase(filename) {
     CREATE INDEX IF NOT EXISTS rooms_updated ON rooms(updated_at,id);
     CREATE INDEX IF NOT EXISTS users_lower_name ON users(lower(username));
     CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires_at INTEGER NOT NULL,created_at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id,created_at DESC);
+    CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
     CREATE TABLE IF NOT EXISTS members(room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,role TEXT NOT NULL CHECK(role IN ('editor','viewer')),PRIMARY KEY(room_id,user_id));
     CREATE TABLE IF NOT EXISTS invites(token_hash TEXT PRIMARY KEY,room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,role TEXT NOT NULL CHECK(role IN ('editor','viewer')),expires_at INTEGER NOT NULL,uses INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY,room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,revision INTEGER NOT NULL,changes_json TEXT NOT NULL,undone INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL);

@@ -57,6 +57,7 @@ function createApplication(options = {}) {
     { maxHeaderSize: 16384, requestTimeout: 15000, headersTimeout: 10000 },
     app,
   );
+  server.maxConnections = 256;
   const limiter = new S.Limiter();
   let closing = false,
     passwordWork = 0,
@@ -129,8 +130,7 @@ function createApplication(options = {}) {
       "X-Frame-Options": "DENY",
       "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
       "Cross-Origin-Resource-Policy": "same-origin",
-      "Content-Security-Policy":
-        "default-src 'self'; script-src 'self' https://analytics.micutu.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss: https://analytics.micutu.com https://cloudflareinsights.com; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'",
+      "Content-Security-Policy": `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ${url.protocol === "https:" ? "wss:" : "ws:"}//${url.host} https://analytics.micutu.com; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`,
     });
     if (req.path.startsWith("/api/"))
       res.set({
@@ -571,7 +571,7 @@ function createApplication(options = {}) {
       operationId: randomUUID(),
       pixels: JSON.parse(snapshot.state_json).map((c, i) => ({ i, color: c })),
     });
-    io.to("room:" + r.id).emit("painted", result);
+    realtime.broadcast(r.id, "painted", result);
     res.json(result);
   });
   const maintenance = setInterval(() => {

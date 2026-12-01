@@ -1,0 +1,78 @@
+# Production and recovery
+
+Pixel Art retains its existing domain and Cloudflare Tunnel route. The Tunnel's
+catch-all forwards HTTPS to local Nginx. Only this project's vhost is changed.
+The origin guard accepts the existing trusted local/Cloudflare proxy networks.
+
+## Runtime boundaries
+
+Use the project-private Node 24.23.0 distribution, not a global Node upgrade:
+`/opt/pixel-art/runtime/node-v24.23.0-linux-x64/bin/node`. The official Linux x64
+archive SHA-256 is `2fc22187ff0f84142061112bb34fa8e1f5161172f0735b8aa98ba45917fa2369`.
+Its download and checksum are from `https://nodejs.org/dist/v24.23.0/`.
+
+Root-owned releases live under `/opt/pixel-art/releases/`; `current` selects a
+release. The runtime user `pixelart` has no login shell, no supplementary groups,
+no capabilities and no TCP networking. The existing AppArmor container-socket
+denials remain active. Systemd bounds memory, CPU, tasks and descriptors.
+
+Nginx reaches `/run/pixel-art/server.sock` through a per-user ACL. Other ordinary
+VPS accounts cannot connect directly and forge proxy headers. Database/WAL files
+live in the private `/var/lib/pixel-art/` directory, separate from executable code.
+In local development the same entry point defaults to loopback TCP.
+
+## Preparing a release
+
+1. Run backend/engine/browser tests, lint, dependency audits and a production
+   frontend build. Commit the reviewed source. Do not build over the served assets.
+2. `python3 ops/prepare-release.py` builds `.preview-dist`, copies reviewed backend
+   files and installs production-only dependencies in `.releases/<commit>/`.
+3. `sudo python3 ops/deploy.py <commit>` validates that prepared release, waits for
+   a quiet old service, preserves a consistent database backup, publishes immutable
+   files and switches only Pixel Art's service/vhost. The source remains on disk.
+4. Verify readiness, public headers, the anonymous gallery/editor, socket upgrade
+   and preserved account/room counts. Production checks must never draw on existing
+   artwork or use existing accounts as test fixtures.
+
+The first migration adds tables/columns and keeps old passwords, room IDs and grid
+JSON intact. Old bearer tokens are intentionally invalidated; users sign in again.
+The legacy server has no shutdown flush: cutover requires no connected clients and
+a 31-second quiet interval before stopping it, or a separately designed migration
+capture. Do not force a cutover during active drawing.
+
+## Backup and restore
+
+`pixel-art-backup.timer` takes a daily consistent SQLite backup and checks integrity.
+Fourteen local snapshots are retained in `/srv/backups/pixelart/snapshots/`.
+The initial legacy baseline is preserved separately in the same backup root.
+The application cannot read its backups. These are local recovery copies; an
+encrypted offsite destination has not been configured by this change.
+
+To restore: stop Pixel Art; preserve the current database with the backup helper;
+restore a chosen snapshot to a **new** file and run `PRAGMA integrity_check` and
+`PRAGMA foreign_key_check`. Delete sessions and invitations from the restored copy,
+set `pixelart:pixelart` ownership and 0600 permissions, then atomically replace the
+stopped database, removing only its stopped WAL/SHM sidecars. Restart and verify
+readiness and counts. Never restore only the main file while the service is running.
+
+## Rollback and incidents
+
+Preserve the current database before every rollback. Version 2 releases use an
+additive schema; select a reviewed compatible release using the `current` symlink,
+then restart this service. Do not roll back to the unauthenticated legacy server
+on the public domain. If the first upgrade fails, keep Pixel Art stopped and repair
+or restore in maintenance; unrelated projects continue serving normally.
+
+For account/session compromise: restrict this vhost, revoke sessions and invitations,
+preserve private evidence and follow [SECURITY.md](SECURITY.md). For artwork recovery,
+prefer owner-created checkpoints or an exported project before a database-wide
+restore. Session revocation and restart recovery are rehearsed on synthetic data.
+
+## Monitoring
+
+`/api/health` checks database access and identifies the application version.
+`pixel-art-health.timer` exercises readiness through the same socket permissions as
+Nginx every five minutes. Failures are visible in systemd/journal; no email or chat
+notifications are configured. The VPS operator owns response. Review HTTP 429s,
+socket rejections, database errors and restarts. Do not log request bodies, passwords,
+cookies, CSRF values, invite fragments, chat contents or artwork.

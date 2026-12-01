@@ -1,0 +1,11 @@
+[Unit]
+Description=Pixel Art Studio database readiness check
+[Service]
+Type=oneshot
+User=www-data
+ExecStart=/usr/bin/curl --unix-socket /run/pixel-art/server.sock --fail --silent --show-error --max-time 5 http://localhost/api/health
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_UNIX

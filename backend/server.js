@@ -1,9 +1,19 @@
 "use strict";
 const { createApplication } = require("./application");
+const { chmodSync, rmSync } = require("node:fs");
 if (require.main === module) {
   const instance = createApplication();
   instance.ready
-    .then(() =>
+    .then(() => {
+      const socket = process.env.SOCKET_PATH;
+      if (socket) {
+        rmSync(socket, { force: true });
+        instance.server.listen(socket, () => {
+          chmodSync(socket, 0o660);
+          console.log(JSON.stringify({ event: "ready", transport: "unix" }));
+        });
+        return;
+      }
       instance.server.listen(
         Number(process.env.PORT || 3000),
         process.env.HOST || "127.0.0.1",
@@ -15,8 +25,8 @@ if (require.main === module) {
             }),
           );
         },
-      ),
-    )
+      );
+    })
     .catch(() => {
       console.error(JSON.stringify({ event: "startup_failed" }));
       process.exit(1);

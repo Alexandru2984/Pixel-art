@@ -80,7 +80,7 @@ function cookieToken(header, name) {
 function clientIp(req) {
   const remote = req.socket.remoteAddress || "";
   const forwarded = req.headers["x-real-ip"];
-  return ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(remote) &&
+  return ["", "127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(remote) &&
     typeof forwarded === "string" &&
     isIP(forwarded)
     ? forwarded
