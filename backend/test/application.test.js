@@ -447,3 +447,200 @@ test("acknowledged edits survive reopen; snapshots and gallery are bounded", asy
   A.equal("state" in gallery.rooms[0], false);
   A.equal((await f.request("/api/rooms?q=%25")).body.total, 0);
 });
+
+test("favorites never reveal private rooms to another account or guest", async (t) => {
+  const f = await fixture(t),
+    owner = await f.register("owner"),
+    outsider = await f.register("outsider");
+  const publicRoom = await f.room(owner),
+    privateRoom = await f.room(owner, { visibility: "private" });
+  const route = `/api/rooms?scope=favorites&ids=${publicRoom.id},${privateRoom.id}`;
+  A.equal((await f.request(route)).body.total, 1);
+  A.equal((await f.request(route, "GET", undefined, outsider)).body.total, 1);
+  A.equal((await f.request(route, "GET", undefined, owner)).body.total, 2);
+  A.equal((await f.request("/api/rooms?scope=favorites")).body.total, 0);
+  A.equal(
+    (await f.request("/api/rooms?scope=favorites&ids=__proto__")).status,
+    400,
+  );
+  A.equal(
+    (await f.request(`/api/rooms/${privateRoom.id}/preview.svg`)).status,
+    404,
+  );
+});
+test("socket handshake rejects another origin and missing CSRF identity binding", async (t) => {
+  const f = await fixture(t),
+    user = await f.register("owner");
+  for (const headers of [
+    { Origin: "https://evil.test", Cookie: user.cookie },
+    { Origin: origin, Cookie: user.cookie },
+  ]) {
+    const socket = io(f.base, {
+      transports: ["websocket"],
+      reconnection: false,
+      timeout: 1500,
+      extraHeaders: headers,
+    });
+    const failed = await new Promise((resolve) => {
+      socket.once("connect", () => resolve(false));
+      socket.once("connect_error", () => resolve(true));
+    });
+    socket.disconnect();
+    A.equal(failed, true);
+  }
+});
+test("expired sessions stop HTTP and already-connected socket mutations", async (t) => {
+  const f = await fixture(t),
+    user = await f.register("owner"),
+    room = await f.room(user),
+    s = await f.socket(user);
+  await emit(s, "join_room", { roomId: room.id });
+  f.store.run("UPDATE sessions SET expires_at=0");
+  A.equal((await paint(s, room.id, [{ i: 0, color: "#ffffff" }])).status, 401);
+  A.equal((await f.request("/api/rooms", "POST", {}, user)).status, 401);
+  A.equal((await f.request("/api/rooms/" + room.id)).body.revision, 0);
+});
+test("128-square conditional fills are one durable operation", async (t) => {
+  const f = await fixture(t),
+    user = await f.register("owner"),
+    room = await f.room(user, { width: 128, height: 128 }),
+    s = await f.socket(user);
+  await emit(s, "join_room", { roomId: room.id });
+  const result = await paint(
+    s,
+    room.id,
+    Array.from({ length: 16384 }, (_, i) => ({
+      i,
+      color: "#abcdef",
+      expected: null,
+    })),
+  );
+  A.equal(result.ok, true);
+  A.equal(result.changed, 16384);
+  const saved = (await f.request("/api/rooms/" + room.id)).body;
+  A.equal(saved.revision, 1);
+  A.ok(saved.state.every((c) => c === "#abcdef"));
+});
+test("password changes invalidate previous sessions and old credentials", async (t) => {
+  const f = await fixture(t),
+    user = await f.register("owner");
+  A.equal(
+    (
+      await f.request(
+        "/api/account/password",
+        "POST",
+        { currentPassword: "incorrect", password: "replacement password" },
+        user,
+      )
+    ).status,
+    403,
+  );
+  A.equal(
+    (
+      await f.request(
+        "/api/account/password",
+        "POST",
+        {
+          currentPassword: "correct horse battery",
+          password: "replacement password",
+        },
+        user,
+      )
+    ).status,
+    200,
+  );
+  A.equal(
+    (await f.request("/api/session", "GET", undefined, user)).body.user,
+    null,
+  );
+  A.equal(
+    (
+      await f.request("/api/login", "POST", {
+        username: "owner",
+        password: "correct horse battery",
+      })
+    ).status,
+    401,
+  );
+  A.equal(
+    (
+      await f.request("/api/login", "POST", {
+        username: "owner",
+        password: "replacement password",
+      })
+    ).status,
+    200,
+  );
+});
+test("snapshot retention, pagination, literal search and ownership boundaries", async (t) => {
+  const f = await fixture(t),
+    owner = await f.register("owner"),
+    other = await f.register("other"),
+    room = await f.room(owner, { name: "Literal 100% art" });
+  for (let i = 0; i < 10; i++)
+    A.equal(
+      (
+        await f.request(
+          `/api/rooms/${room.id}/snapshots`,
+          "POST",
+          { name: "Version " + i },
+          owner,
+        )
+      ).status,
+      201,
+    );
+  A.equal(
+    (
+      await f.request(
+        `/api/rooms/${room.id}/snapshots`,
+        "GET",
+        undefined,
+        owner,
+      )
+    ).body.length,
+    8,
+  );
+  A.equal(
+    (
+      await f.request(
+        `/api/rooms/${room.id}/snapshots`,
+        "GET",
+        undefined,
+        other,
+      )
+    ).status,
+    403,
+  );
+  A.equal(
+    (await f.request(`/api/rooms/${room.id}`, "DELETE", undefined, other))
+      .status,
+    403,
+  );
+  for (let i = 0; i < 13; i++)
+    f.domain.create(owner.user, { name: "Extra " + i, width: 16, height: 16 });
+  const first = (await f.request("/api/rooms")).body,
+    next = (await f.request("/api/rooms?page=2")).body;
+  A.equal(first.rooms.length, 12);
+  A.equal(next.rooms.length, 2);
+  A.equal(first.pages, 2);
+  A.equal((await f.request("/api/rooms?q=%25")).body.total, 1);
+});
+test("authentication floods have bounded work and explicit retry responses", async (t) => {
+  const f = await fixture(t);
+  for (let i = 0; i < 12; i++)
+    A.equal(
+      (
+        await f.request("/api/login", "POST", {
+          username: "unknown",
+          password: "incorrect",
+        })
+      ).status,
+      401,
+    );
+  const denied = await f.request("/api/login", "POST", {
+    username: "unknown",
+    password: "incorrect",
+  });
+  A.equal(denied.status, 429);
+  A.equal(denied.headers.get("retry-after"), "60");
+});

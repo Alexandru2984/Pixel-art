@@ -17,7 +17,7 @@ function attachRealtime(
 ) {
   const live = new Map();
   const io = new Server(server, {
-    maxHttpBufferSize: 650000,
+    maxHttpBufferSize: 1280000,
     pingTimeout: 15000,
     connectTimeout: 10000,
     serveClient: false,
@@ -26,7 +26,12 @@ function attachRealtime(
       done(
         null,
         !isClosing() &&
-          req.headers.origin === origin &&
+          (req.headers.origin === origin ||
+            (!req.headers.origin &&
+              req.headers["sec-fetch-site"] === "same-origin" &&
+              req.headers.host === new URL(origin).host &&
+              new URL(req.url, origin).searchParams.get("transport") ===
+                "polling")) &&
           limiter.allow("connect:" + clientIp(req), 40),
       ),
   });
@@ -198,14 +203,12 @@ function attachRealtime(
       const room = domain.roomFor(socket.data.roomId, user),
         x = integer(packet.x, 0, room.width - 1),
         y = integer(packet.y, 0, room.height - 1);
-      socket
-        .to("room:" + room.id)
-        .volatile.emit("cursor", {
-          id: socket.id,
-          x,
-          y,
-          username: user?.username || "Visitor",
-        });
+      socket.to("room:" + room.id).volatile.emit("cursor", {
+        id: socket.id,
+        x,
+        y,
+        username: user?.username || "Visitor",
+      });
       return {};
     });
     handle("chat", 30, (packet, user) => {

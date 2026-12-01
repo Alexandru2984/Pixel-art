@@ -102,3 +102,15 @@ test("flip is reversible and projects reject invalid colors/dimensions", () => {
   ])
     A.throws(() => parseProject({ format: "pixel-art-v1", ...p }));
 });
+
+test("rectangular selections rotate ninety degrees without rescaling", () => {
+  const state = Array(256).fill(null);
+  state[0] = "#ff0000";
+  state[1] = "#0000ff";
+  const next = state.slice();
+  for (const p of transform(state, 16, { x: 0, y: 0, w: 2, h: 1 }, "rotate"))
+    next[p.i] = p.color;
+  A.equal(next[0], "#ff0000");
+  A.equal(next[16], "#0000ff");
+  A.equal(next[1], null);
+});

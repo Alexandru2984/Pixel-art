@@ -222,12 +222,10 @@ function createApplication(options = {}) {
           now,
         );
       });
-      res
-        .set("Set-Cookie", cookie(raw))
-        .json({
-          user: { id: user.id, username: user.username },
-          csrf: csrfFor(raw),
-        });
+      res.set("Set-Cookie", cookie(raw)).json({
+        user: { id: user.id, username: user.username },
+        csrf: csrfFor(raw),
+      });
     } finally {
       passwordWork--;
     }
@@ -275,6 +273,11 @@ function createApplication(options = {}) {
         403,
       );
       const digest = await bcrypt.hash(b.password, rounds);
+      assert(
+        session(req)?.hash === s.hash,
+        "Session expired. Please sign in again.",
+        401,
+      );
       store.run(
         "UPDATE users SET password_hash=? WHERE id=?",
         digest,
@@ -292,21 +295,32 @@ function createApplication(options = {}) {
       scope = req.query.scope || "public",
       sort = req.query.sort || "updated";
     assert(
-      ["public", "mine", "shared"].includes(scope) &&
+      ["public", "mine", "shared", "favorites"].includes(scope) &&
         ["updated", "newest", "name"].includes(sort),
     );
-    if (scope !== "public") assert(s, "Please sign in.", 401);
-    const where =
+    if (!["public", "favorites"].includes(scope))
+      assert(s, "Please sign in.", 401);
+    let where =
       scope === "public"
         ? "r.visibility='public'"
         : scope === "mine"
           ? "r.owner_id=?"
           : "r.id IN (SELECT room_id FROM members WHERE user_id=?)";
-    const params = [
-        ...(scope === "public" ? [] : [s.user.id]),
-        "%" + q.replace(/[\\%_]/g, "\\$&") + "%",
-      ],
-      filter = `${where} AND r.name LIKE ? ESCAPE '\\'`;
+    let params = [
+      ...(["public", "favorites"].includes(scope) ? [] : [s.user.id]),
+      "%" + q.replace(/[\\%_]/g, "\\$&") + "%",
+    ];
+    if (scope === "favorites") {
+      const raw = text(req.query.ids || "", 600);
+      const ids = raw ? [...new Set(raw.split(",").map(id))].slice(0, 60) : [];
+      where = ids.length
+        ? `(r.visibility='public' OR r.owner_id=? OR r.id IN (SELECT room_id FROM members WHERE user_id=?)) AND r.id IN (${ids.map(() => "?").join(",")})`
+        : "0=1";
+      params = ids.length
+        ? [s?.user.id || 0, s?.user.id || 0, ...ids, params.at(-1)]
+        : [params.at(-1)];
+    }
+    const filter = `${where} AND r.name LIKE ? ESCAPE '\\'`;
     const total = store.get(
       `SELECT count(*) AS n FROM rooms r WHERE ${filter}`,
       ...params,
@@ -457,13 +471,11 @@ function createApplication(options = {}) {
       role,
       Date.now() + 604800000,
     );
-    res
-      .status(201)
-      .json({
-        url: `${origin}/room/${r.id}#invite=${token}`,
-        role,
-        expiresInDays: 7,
-      });
+    res.status(201).json({
+      url: `${origin}/room/${r.id}#invite=${token}`,
+      role,
+      expiresInDays: 7,
+    });
   });
   app.delete("/api/rooms/:id/invites", (req, res) => {
     const s = mutate(req),
@@ -593,10 +605,12 @@ function createApplication(options = {}) {
     assert(!path.basename(req.path).includes("."), "Page not found", 404);
     res.set("Cache-Control", "no-cache");
     const index = path.join(frontend, "index.html");
-    if (existsSync(index)) res.sendFile(index);
+    if (existsSync(index))
+      res.sendFile("index.html", { root: frontend, dotfiles: "deny" });
     else res.status(503).send("Pixel Art Studio is preparing an update.");
   });
   app.use((error, _req, res, _next) => {
+    options.reportError?.(error);
     const status =
       error instanceof Problem
         ? error.status
@@ -613,18 +627,16 @@ function createApplication(options = {}) {
         }),
       );
     if (status === 429) res.set("Retry-After", "60");
-    res
-      .status(status)
-      .json({
-        error:
-          error instanceof Problem
-            ? error.message
-            : status === 413
-              ? "Request is too large."
-              : status === 400
-                ? "Invalid JSON request."
-                : "The request could not be completed.",
-      });
+    res.status(status).json({
+      error:
+        error instanceof Problem
+          ? error.message
+          : status === 413
+            ? "Request is too large."
+            : status === 400
+              ? "Invalid JSON request."
+              : "The request could not be completed.",
+    });
   });
   async function close() {
     closing = true;

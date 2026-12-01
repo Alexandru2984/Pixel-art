@@ -154,7 +154,9 @@ export function marks(
       cx = r.x + rx,
       cy = r.y + ry;
     if (!rx || !ry) line(a, b).forEach(stamp);
-    else
+    else {
+      let previousLeft: Point | null = null,
+        previousRight: Point | null = null;
       for (let y = r.y; y < r.y + r.h; y++) {
         const edge = rx * Math.sqrt(Math.max(0, 1 - ((y - cy) / ry) ** 2));
         const left = Math.round(cx - edge),
@@ -162,10 +164,17 @@ export function marks(
         if (filled) {
           for (let x = left; x <= right; x++) stamp({ x, y });
         } else {
-          stamp({ x: left, y });
-          stamp({ x: right, y });
+          const l = { x: left, y },
+            rightPoint = { x: right, y };
+          if (previousLeft) line(previousLeft, l).forEach(stamp);
+          else stamp(l);
+          if (previousRight) line(previousRight, rightPoint).forEach(stamp);
+          else stamp(rightPoint);
+          previousLeft = l;
+          previousRight = rightPoint;
         }
       }
+    }
   } else line(a, b).forEach(stamp);
   return [...pixels];
 }
@@ -230,20 +239,24 @@ export function transform(
   kind: "flipX" | "flipY" | "rotate",
 ): Change[] {
   const next = state.slice();
+  if (kind === "rotate") {
+    for (let y = 0; y < r.h; y++)
+      for (let x = 0; x < r.w; x++) next[(r.y + y) * width + r.x + x] = null;
+    for (let y = 0; y < r.h; y++)
+      for (let x = 0; x < r.w; x++) {
+        const nx = r.x + r.h - 1 - y,
+          ny = r.y + x;
+        if (nx < width && ny < state.length / width)
+          next[ny * width + nx] = state[(r.y + y) * width + r.x + x];
+      }
+    return next.flatMap((color, i) =>
+      color !== state[i] ? [{ i, color, expected: state[i] }] : [],
+    );
+  }
   for (let y = 0; y < r.h; y++)
     for (let x = 0; x < r.w; x++) {
-      const sx =
-          kind === "flipX"
-            ? r.w - 1 - x
-            : kind === "rotate"
-              ? Math.min(r.w - 1, Math.floor((y * r.w) / r.h))
-              : x,
-        sy =
-          kind === "flipY"
-            ? r.h - 1 - y
-            : kind === "rotate"
-              ? Math.max(0, r.h - 1 - Math.floor((x * r.h) / r.w))
-              : y;
+      const sx = kind === "flipX" ? r.w - 1 - x : x,
+        sy = kind === "flipY" ? r.h - 1 - y : y;
       next[(r.y + y) * width + r.x + x] = state[(r.y + sy) * width + r.x + sx];
     }
   return next.flatMap((color, i) =>
