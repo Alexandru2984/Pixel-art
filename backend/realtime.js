@@ -113,7 +113,6 @@ function attachRealtime(
     const handle = (name, max, fn) =>
       socket.on(name, (packet, ack) => {
         try {
-          assert(typeof ack === "function", "Acknowledgement required");
           assert(!isClosing(), "Restart in progress", 503);
           assert(
             limiter.allow(
@@ -123,6 +122,7 @@ function attachRealtime(
             "Slow down and try again.",
             429,
           );
+          assert(typeof ack === "function", "Acknowledgement required");
           const current = session(socket.request);
           if (socket.data.sessionHash)
             assert(
@@ -142,7 +142,7 @@ function attachRealtime(
               error: e instanceof Problem ? e.message : "The operation failed.",
               status: e.status || 500,
             });
-          if (e.status === 401) socket.disconnect(true);
+          if (e.status === 401 || e.status === 429) socket.disconnect(true);
         }
       });
     handle("join_room", 40, (packet, user) => {

@@ -2,7 +2,7 @@
 const express = require("express");
 const http = require("node:http");
 const path = require("node:path");
-const { existsSync } = require("node:fs");
+const { existsSync, readFileSync } = require("node:fs");
 const { randomUUID } = require("node:crypto");
 const bcrypt = require("bcrypt");
 const { openDatabase } = require("./storage");
@@ -591,6 +591,12 @@ function createApplication(options = {}) {
   app.use("/api", (_req, _res, next) =>
     next(new Problem(404, "API endpoint not found")),
   );
+  app.get("/.well-known/security.txt", (_req, res) =>
+    res.sendFile("security.txt", {
+      root: path.join(frontend, ".well-known"),
+      dotfiles: "deny",
+    }),
+  );
   app.use(
     express.static(frontend, {
       dotfiles: "deny",
@@ -605,9 +611,27 @@ function createApplication(options = {}) {
     assert(!path.basename(req.path).includes("."), "Page not found", 404);
     res.set("Cache-Control", "no-cache");
     const index = path.join(frontend, "index.html");
-    if (existsSync(index))
-      res.sendFile("index.html", { root: frontend, dotfiles: "deny" });
-    else res.status(503).send("Pixel Art Studio is preparing an update.");
+    if (existsSync(index)) {
+      const publicPath =
+        req.path === "/demo"
+          ? "/demo"
+          : req.path === "/privacy"
+            ? "/privacy"
+            : "/";
+      const title =
+        publicPath === "/demo"
+          ? "Create pixel art · Pixel Art Studio"
+          : publicPath === "/privacy"
+            ? "Privacy and your artwork · Pixel Art Studio"
+            : "Pixel Art Studio — Small pixels. Big possibilities.";
+      const html = readFileSync(index, "utf8")
+        .replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`)
+        .replace(
+          'rel="canonical" href="https://pixelart.micutu.com/"',
+          `rel="canonical" href="https://pixelart.micutu.com${publicPath}"`,
+        );
+      res.type("html").send(html);
+    } else res.status(503).send("Pixel Art Studio is preparing an update.");
   });
   app.use((error, _req, res, _next) => {
     options.reportError?.(error);

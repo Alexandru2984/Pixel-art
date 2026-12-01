@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "test": "node --test test/*.test.mjs",
     "test:e2e": "playwright test",
-    "format:check": "prettier --check src e2e test playwright.config.ts vite.config.ts"
+    "format:check": "prettier --check src e2e test scripts public/analytics.js index.html playwright.config.ts vite.config.ts"
   },
   "dependencies": {
     "lucide-react": "^1.8.0",
@@ -37,5 +37,8 @@
   },
   "overrides": {
     "ws": "8.23.1"
+  },
+  "engines": {
+    "node": ">=24.23.0 <25"
   }
 }

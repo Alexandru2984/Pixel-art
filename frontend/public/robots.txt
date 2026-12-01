@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /room/
+Disallow: /auth
+Sitemap: https://pixelart.micutu.com/sitemap.xml

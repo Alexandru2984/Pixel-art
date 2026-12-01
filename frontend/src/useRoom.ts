@@ -209,6 +209,18 @@ export function useRoom(roomId: number, isDemo: boolean) {
       }
     }
     void connect();
+    const offline = () => {
+      s?.disconnect();
+      setConnection("offline");
+    };
+    const online = () => {
+      if (active) {
+        setConnection("connecting");
+        s?.connect();
+      }
+    };
+    window.addEventListener("offline", offline);
+    window.addEventListener("online", online);
     const interval = setInterval(
       () =>
         setCursors((old) =>
@@ -220,6 +232,8 @@ export function useRoom(roomId: number, isDemo: boolean) {
     );
     return () => {
       active = false;
+      window.removeEventListener("offline", offline);
+      window.removeEventListener("online", online);
       clearInterval(interval);
       s?.disconnect();
       socket.current = null;

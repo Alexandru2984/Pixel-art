@@ -1,0 +1,76 @@
+name: Product and security checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * 1'
+permissions:
+  contents: read
+concurrency:
+  group: pixel-art-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.23.0'
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - name: Install reviewed lockfiles
+        run: |
+          npm --prefix backend ci --ignore-scripts
+          npm --prefix frontend ci --ignore-scripts
+      - name: Dependency audit
+        run: |
+          npm --prefix backend audit --audit-level=low
+          npm --prefix frontend audit --audit-level=low
+      - name: Backend and drawing behavior
+        run: |
+          npm --prefix backend test
+          npm --prefix frontend test
+          python3 -B ops/test_operations.py
+      - name: Lint and source formatting
+        run: |
+          npm --prefix frontend run lint
+          npm --prefix frontend run format:check
+          frontend/node_modules/.bin/prettier --check 'backend/*.js' 'backend/test/*.js'
+      - name: Build isolated browser artifact
+        run: npm --prefix frontend run build -- --outDir ../.preview-dist --emptyOutDir
+      - name: Install Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Verify real product flows
+        run: npm --prefix frontend run test:e2e
+      - name: Preserve synthetic browser evidence on failure
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: isolated-browser-evidence
+          path: .artifacts/browser/
+          retention-days: 7
+  codeql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          languages: javascript-typescript
+          build-mode: none
+          queries: security-extended
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4

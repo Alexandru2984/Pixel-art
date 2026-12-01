@@ -1,33 +1,113 @@
-# Pixel Art Multiplayer (V3)
+# Pixel Art Studio
 
-A real-time collaborative pixel art platform with live cursors, chat, rooms, and advanced drawing tools (flood fill, eyedropper, zoom/pan).
+A complete browser workspace for collaborative pixel art, hosted at
+**https://pixelart.micutu.com**. React/TypeScript, Canvas 2D, Express, Socket.IO and
+SQLite. Node 24 is required. No paid API or external image service is needed.
 
-## Features
-- **Rooms:** Create custom-sized canvases (32x32, 64x64, 128x128).
-- **Accounts:** Secure user authentication (JWT + bcrypt + SQLite).
-- **Social:** Live cursors with nametags and in-room chat.
-- **Advanced Tools:** Color Picker, Eyedropper, Flood Fill (Bucket), Grid, Zoom & Pan.
-- **Undo / Redo:** Local and synced undo/redo stack.
-- **Gallery:** Visual thumbnails for rooms in the dashboard.
-- **Export:** Export your art to PNG.
+## Create
 
-## Tech Stack
-- **Frontend:** React, TypeScript, Vite, React Router, Socket.io-client.
-- **Backend:** Node.js, Express, Socket.io, SQLite3.
-- **Hosting:** Nginx Reverse Proxy, PM2 (Process Manager).
+- Try an anonymous local canvas immediately, with browser-local draft recovery.
+- Pencil/eraser with continuous strokes and five sizes; fill, eyedropper, line,
+  outlined/filled rectangle and ellipse, horizontal/vertical mirror drawing.
+- Marquee selections, move, flip, 90-degree rotation, select-all and deletion.
+- Mouse, touch and stylus input; two-finger pinch, zoom, fit and pan; pixel grid.
+- Four palettes, custom/recent colors, keyboard shortcuts and light/dark themes.
+- Import PNG or a validated editable project; export transparent PNG at 1–16×
+  or a credential-free `.pixel.json` project. Canvas sizes: 16–128 per dimension.
 
-## How to run locally
+## Together
 
-### Backend
-\`\`\`bash
-cd backend
-npm install
-npm start (or node server.js)
-\`\`\`
+- Public gallery with search, pagination, sorting and browser-local favorites.
+- Own/shared room collections, descriptions, public/private visibility and private remix copies. Save a local project as a private room from the editor.
+- Owner-managed editor/viewer invitations, seven-day expiry, revocation and members.
+- Open public collaboration or invited editors only; owner-controlled drawing lock.
+- Live presence, cursors and bounded ephemeral chat with server-verified names.
+- Durable, ordered operations broadcast to every participant, including the sender.
+  Undo/redo preserve newer contributions; stale conditional pixels are skipped.
+- Named recovery checkpoints (up to eight per room), reload/reconnect recovery and
+  explicit connection/saving feedback. Editing pauses while disconnected.
 
-### Frontend
-\`\`\`bash
-cd frontend
-npm install
-npm run dev
-\`\`\`
+## Security and operations
+
+The [baseline review](docs/SECURITY.md), [delivery plan](docs/PLAN.md),
+[operations guide](docs/OPERATIONS.md) and [release evidence](docs/RELEASE.md)
+record the work and its limits.
+
+Random expiring sessions replace legacy JWTs. Production cookies are HttpOnly,
+Secure and SameSite; writes check Origin and CSRF. Socket identity and room roles
+are checked server-side, including after revocation. Payloads, colors, coordinates,
+password work, HTTP/socket rates, memberships, rooms, history and participants have
+bounds. SQLite commits before acknowledgement. Private responses prohibit caching.
+
+Production uses a dedicated account, private Unix socket, root-owned immutable
+releases, a project-private Node 24.23.0 runtime, AppArmor and systemd resource
+limits. Daily consistent local backups retain 14 snapshots; encrypted offsite
+backup is not configured. Readiness is checked every five minutes; notifications
+remain local to systemd/journal.
+
+Accounts use a username and password without email recovery. Change password and
+sign out on every device from the account menu. Existing accounts and artwork are
+preserved; old bearer tokens are invalidated, so sign in again after the upgrade.
+Public/private access is explained at `/privacy`.
+
+## Local development
+
+Use Node 24.23.0 or a newer patched Node 24 release. Keep local data and ports
+separate from production:
+
+```sh
+npm --prefix backend ci --ignore-scripts
+npm --prefix frontend ci --ignore-scripts
+npm --prefix frontend run build -- --outDir ../.preview-dist --emptyOutDir
+pixel_dev_dir=$(mktemp -d)
+PUBLIC_ORIGIN=http://127.0.0.1:19041 PORT=19041 \
+  DATABASE_PATH="$pixel_dev_dir/development.sqlite" \
+  FRONTEND_PATH="$PWD/.preview-dist" node backend/server.js
+```
+
+Open `http://127.0.0.1:19041`. HTTP development uses a separate non-Secure cookie
+name. Production refuses an HTTP public origin. `SOCKET_PATH` selects Unix-socket
+serving instead of loopback TCP. Never point a local test server at production data.
+
+## Verification
+
+```sh
+npm --prefix backend test
+npm --prefix frontend test
+npm --prefix frontend run lint
+npm --prefix frontend run format:check
+python3 -B ops/test_operations.py
+npm --prefix frontend run build -- --outDir ../.preview-dist --emptyOutDir
+# First-time browser installation only:
+(cd frontend && npx playwright install chromium)
+npm --prefix frontend run test:e2e
+npm --prefix backend audit
+npm --prefix frontend audit
+```
+
+Browser checks start a separate loopback service with a temporary database and
+synthetic accounts. They exercise gallery, drawing, history, import/export,
+private access, checkpoints, mobile layouts, two-user collaboration and offline
+recovery. CI repeats these checks on pushes/PRs and checks dependencies weekly;
+it has no production deploy credentials.
+
+## API and socket contract
+
+HTTP JSON is under `/api`: `session`, `register`, `login`, `logout`, `logout-all`,
+`account/password`, `rooms`, `import`, and room-specific `members`, `invites`,
+`join`, `snapshots`, `fork` and `preview.svg` endpoints. Mutations require the
+session's `X-CSRF-Token` and the configured public Origin. Gallery results contain
+metadata; authorized room reads contain a flat array of hex RGB colors or null.
+
+Socket connections use the same cookie and CSRF handshake. `join_room` accepts
+`{roomId}`. `paint` accepts `{roomId, operationId, pixels:[{i,color,expected?}]}`;
+indices are integers and UUID operation IDs make retries idempotent while retained.
+`history` accepts `{roomId,operationId,target}`. `cursor` and `chat` are bounded.
+Every event requires acknowledgement and returns `{ok,...}` or `{ok:false,error}`.
+Clients receive `room_state`, `painted`, `presence`, `cursor`, `chat_history`,
+`chat_message` and `room_removed`. A reconnect always loads authoritative state.
+
+Retention: up to 200 operations / 2 MiB per room, eight snapshots, 40 owned rooms
+per account, 500 rooms per installation, 48 participants per room, 128 socket
+clients globally and 12 per source address. These are deliberate single-VPS
+budgets. More capacity requires measurement and a reviewed persistence design.

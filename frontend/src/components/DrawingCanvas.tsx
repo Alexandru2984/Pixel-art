@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from "react";
-import type { PointerEvent, WheelEvent } from "react";
+import type { PointerEvent } from "react";
 import { Minus, Plus, Scan, MousePointer2 } from "lucide-react";
 import { flood, marks, rectangle, inside, moveSelection } from "../editor";
 import type { Change, Pixel, Point, Rect, Tool } from "../editor";
@@ -261,10 +261,18 @@ export default function DrawingCanvas(p: Props) {
     gesture.current = null;
     setDraft(new Map());
   }
-  function wheel(e: WheelEvent<HTMLDivElement>) {
-    e.preventDefault();
-    setZoom((z) => Math.max(1, Math.min(40, z * (e.deltaY > 0 ? 0.9 : 1.1))));
-  }
+  useEffect(() => {
+    const element = stage.current;
+    const wheel = (event: globalThis.WheelEvent) => {
+      if ((event.target as Element).closest(".zoom-controls")) return;
+      event.preventDefault();
+      setZoom((z) =>
+        Math.max(1, Math.min(40, z * (event.deltaY > 0 ? 0.9 : 1.1))),
+      );
+    };
+    element?.addEventListener("wheel", wheel, { passive: false });
+    return () => element?.removeEventListener("wheel", wheel);
+  }, []);
   return (
     <div
       ref={stage}
@@ -273,7 +281,6 @@ export default function DrawingCanvas(p: Props) {
       onPointerMove={move}
       onPointerUp={(e) => void up(e)}
       onPointerCancel={cancel}
-      onWheel={wheel}
       onContextMenu={(e) => e.preventDefault()}
       aria-label="Drawing workspace"
     >

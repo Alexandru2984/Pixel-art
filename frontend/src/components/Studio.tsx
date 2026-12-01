@@ -18,6 +18,7 @@ import {
   FlipVertical2,
   RotateCw,
   Download,
+  Copy,
   Upload,
   Settings2,
   Share2,
@@ -201,6 +202,28 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
       if (file.current) file.current.value = "";
     }
   }
+  async function remix() {
+    if (!r || saving || state.pending) return;
+    if (!session.user) {
+      navigate(signIn);
+      return;
+    }
+    setSaving(true);
+    try {
+      const result = await api<{ id: number }>(`/rooms/${r.id}/fork`, "POST", {
+        name: r.name.slice(0, 51) + " · remix",
+        description: "A new take on another canvas.",
+        visibility: "private",
+        collaboration: "invite",
+      });
+      navigate("/room/" + result.id);
+      notify("Your private remix is ready. Make it your own.");
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
   async function saveToRoom() {
     if (!session.user) {
       navigate("/auth?next=/demo");
@@ -378,6 +401,17 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
             >
               <Share2 size={16} />
               <span>Share</span>
+            </button>
+          )}
+          {!demo && (
+            <button
+              className="button secondary compact"
+              aria-label="Remix canvas"
+              disabled={saving || state.pending}
+              onClick={() => void remix()}
+            >
+              <Copy size={16} />
+              <span>Remix</span>
             </button>
           )}
           <button

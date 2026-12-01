@@ -2268,3 +2268,32 @@ kbd {
     transition: none !important;
   }
 }
+
+.bootstrap,
+.privacy-page {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 70px 28px;
+}
+.privacy-page h1 {
+  font-size: 3rem;
+  letter-spacing: -0.05em;
+  margin: 15px 0;
+}
+.privacy-page > p {
+  font-size: 1.05rem;
+}
+.privacy-page section {
+  margin: 36px 0;
+}
+.privacy-page h2 {
+  font-size: 1.25rem;
+  margin-bottom: 12px;
+}
+.privacy-page section p {
+  margin-bottom: 14px;
+  line-height: 1.85;
+}
+.privacy-page .button {
+  margin-top: 5px;
+}

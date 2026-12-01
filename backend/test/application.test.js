@@ -644,3 +644,22 @@ test("authentication floods have bounded work and explicit retry responses", asy
   A.equal(denied.status, 429);
   A.equal(denied.headers.get("retry-after"), "60");
 });
+
+test("missing acknowledgements still consume the socket flood budget", async (t) => {
+  const f = await fixture(t),
+    user = await f.register("owner"),
+    s = await f.socket(user);
+  const disconnected = new Promise((resolve, reject) => {
+    const timeout = setTimeout(
+      () => reject(new Error("Flood connection remained open")),
+      2500,
+    );
+    s.once("disconnect", () => {
+      clearTimeout(timeout);
+      resolve();
+    });
+  });
+  for (let i = 0; i < 42; i++) s.emit("join_room", { roomId: 1 });
+  await disconnected;
+  A.equal((await f.request("/api/health")).status, 200);
+});

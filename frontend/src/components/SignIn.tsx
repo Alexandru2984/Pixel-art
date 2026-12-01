@@ -84,7 +84,7 @@ export default function SignIn() {
               required
               minLength={3}
               maxLength={24}
-              pattern="[A-Za-z0-9_-]+"
+              pattern={"[A-Za-z0-9_\\-]+"}
               placeholder="Your creative alias"
             />
           </label>

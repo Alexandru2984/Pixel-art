@@ -1,0 +1,89 @@
+import { Link } from "react-router-dom";
+import { useState } from "react";
+import { useApp } from "../state";
+export default function Privacy() {
+  const { notify } = useApp(),
+    [confirm, setConfirm] = useState(false);
+  return (
+    <main className="privacy-page">
+      <span className="eyebrow">YOUR ART, YOUR CHOICES</span>
+      <h1>A little clarity.</h1>
+      <p>
+        Pixel Art Studio is hosted by the operator of micutu.com. Here is what
+        is saved when you create here.
+      </p>
+      <section>
+        <h2>Your account</h2>
+        <p>
+          We store your username, a protected password hash and expiring server
+          sessions. Your username is visible in rooms you join. No email address
+          is required. Change your password or sign out on every device from
+          your account menu.
+        </p>
+      </section>
+      <section>
+        <h2>Your artwork</h2>
+        <p>
+          Public rooms appear in the gallery and can be viewed without an
+          account. Private rooms require the owner or an invited member. The
+          server operator can access stored artwork and backups. Choose invited
+          editors or lock drawing to control changes.
+        </p>
+        <p>
+          Export any room you can view as PNG or an editable project. Owners can
+          delete their rooms in room settings. Shared contributions remain part
+          of the canvas until someone edits or deletes them.
+        </p>
+      </section>
+      <section>
+        <h2>Local drafts and chat</h2>
+        <p>
+          The demo draft, favorites, palette choice and theme stay in your
+          browser. Clearing browser storage removes them. Export your demo
+          project to keep a separate copy. Live chat is held in memory, up to 50
+          messages per room, and disappears when everyone leaves or the service
+          restarts.
+        </p>
+        <button
+          className="button secondary"
+          onClick={() => {
+            if (!confirm) {
+              setConfirm(true);
+              return;
+            }
+            try {
+              localStorage.removeItem("pixel-draft");
+              notify("Local demo draft deleted.");
+              setConfirm(false);
+            } catch {
+              notify("Browser storage is unavailable.");
+            }
+          }}
+        >
+          {confirm
+            ? "Confirm: delete local draft"
+            : "Clear my local demo draft"}
+        </button>
+      </section>
+      <section>
+        <h2>Visits and recovery copies</h2>
+        <p>
+          The existing self-hosted analytics service counts initial public
+          landing and demo visits. It receives the page category and normal
+          request metadata. Account pages, room IDs, artwork, query strings and
+          invitation fragments are excluded. Do Not Track and Global Privacy
+          Control disable these visit requests.
+        </p>
+        <p>
+          Private local database backups are retained for up to 14 snapshots,
+          plus the protected pre-upgrade recovery baseline. Account removal can
+          be requested from the server operator. Backups expire through
+          rotation.
+        </p>
+      </section>
+      <Link className="text-link" to="/">
+        Back to the gallery
+      </Link>
+    </main>
+  );
+}

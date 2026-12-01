@@ -4,6 +4,9 @@ const errors = new WeakMap<Page, string[]>();
 test.beforeEach(async ({ page }) => {
   errors.set(page, []);
   page.on("pageerror", (e) => errors.get(page)!.push(e.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.get(page)!.push(message.text());
+  });
   await page.route("**/*", (route) =>
     new URL(route.request().url()).hostname === "127.0.0.1"
       ? route.continue()
@@ -225,4 +228,186 @@ test("320px gallery, studio and sign-in stay within the viewport", async ({
     path: "../.artifacts/gallery-mobile.png",
     fullPage: true,
   });
+});
+
+test("PNG import and image export work on a synthetic canvas", async ({
+  page,
+}) => {
+  await page.goto("/demo");
+  const canvas = page.getByLabel("Pixel art canvas", { exact: true });
+  await expect(canvas).toBeVisible();
+  const png = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 8;
+    c.height = 8;
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = "#ff6f61";
+    ctx.fillRect(0, 0, 8, 8);
+    return c.toDataURL("image/png").split(",")[1];
+  });
+  await page.locator("input[type=file]").setInputFiles({
+    name: "fixture.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(png, "base64"),
+  });
+  await expect
+    .poll(() =>
+      canvas.evaluate((c) =>
+        Array.from(
+          (c as HTMLCanvasElement).getContext("2d")!.getImageData(0, 0, 1, 1)
+            .data,
+        ),
+      ),
+    )
+    .toEqual([255, 111, 97, 255]);
+  await page.getByRole("button", { name: "Export artwork" }).click();
+  const downloaded = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download PNG", exact: true }).click();
+  expect((await downloaded).suggestedFilename()).toMatch(/\.png$/);
+});
+test("two browser accounts collaborate, keep newer work on undo and recover after offline", async ({
+  page,
+  browser,
+}) => {
+  await signIn(page);
+  await page.goto("/room/1");
+  await expect(
+    page.getByText("All changes saved", { exact: true }),
+  ).toBeVisible();
+  const other = await browser.newContext({ baseURL: "http://127.0.0.1:19041" }),
+    friend = await other.newPage();
+  try {
+    await signIn(friend, "test_friend");
+    await friend.goto("/room/1");
+    await expect(
+      friend.getByText("All changes saved", { exact: true }),
+    ).toBeVisible();
+    const a = page.getByLabel("Pixel art canvas", { exact: true }),
+      b = friend.getByLabel("Pixel art canvas", { exact: true });
+    const point = async (p: Page) => {
+      const rect = (await p
+        .getByLabel("Pixel art canvas", { exact: true })
+        .boundingBox())!;
+      return { x: rect.x + rect.width / 64, y: rect.y + rect.height / 64 };
+    };
+    await page
+      .getByRole("button", { name: "Use #ff6f61", exact: true })
+      .click();
+    const pa = await point(page);
+    await page.mouse.click(pa.x, pa.y);
+    await expect(
+      page.getByRole("button", { name: "Undo", exact: true }),
+    ).toBeEnabled();
+    await expect
+      .poll(() =>
+        b.evaluate((c) =>
+          Array.from(
+            (c as HTMLCanvasElement).getContext("2d")!.getImageData(0, 0, 1, 1)
+              .data,
+          ),
+        ),
+      )
+      .toEqual([255, 111, 97, 255]);
+    await friend
+      .getByRole("button", { name: "Use #6b9cff", exact: true })
+      .click();
+    const pb = await point(friend);
+    await friend.mouse.click(pb.x, pb.y);
+    await expect
+      .poll(() =>
+        a.evaluate((c) =>
+          Array.from(
+            (c as HTMLCanvasElement).getContext("2d")!.getImageData(0, 0, 1, 1)
+              .data,
+          ),
+        ),
+      )
+      .toEqual([107, 156, 255, 255]);
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(
+      page.getByText("Newer contributions were kept. Nothing was overwritten."),
+    ).toBeVisible();
+    await page.context().setOffline(true);
+    await expect(page.getByText("Disconnected", { exact: true })).toBeVisible();
+    await page.context().setOffline(false);
+    await expect(
+      page.getByText("All changes saved", { exact: true }),
+    ).toBeVisible();
+    await expect
+      .poll(() =>
+        a.evaluate((c) =>
+          Array.from(
+            (c as HTMLCanvasElement).getContext("2d")!.getImageData(0, 0, 1, 1)
+              .data,
+          ),
+        ),
+      )
+      .toEqual([107, 156, 255, 255]);
+    await friend.getByRole("button", { name: "Chat", exact: true }).click();
+    await friend
+      .getByRole("textbox", { name: "Chat message" })
+      .fill("Together, one pixel at a time.");
+    await friend.getByRole("button", { name: "Send", exact: true }).click();
+    await page.getByRole("button", { name: "Chat", exact: false }).click();
+    await expect(
+      page.getByText("Together, one pixel at a time.", { exact: true }),
+    ).toBeVisible();
+  } finally {
+    await other.close();
+  }
+});
+
+test("wheel zoom is handled without passive listener errors", async ({
+  page,
+}) => {
+  await page.goto("/demo");
+  const canvas = page.getByLabel("Pixel art canvas", { exact: true });
+  await expect(canvas).toBeVisible();
+  const before = (await canvas.boundingBox())!;
+  await page.mouse.move(
+    before.x + before.width / 2,
+    before.y + before.height / 2,
+  );
+  await page.mouse.wheel(0, -120);
+  await expect
+    .poll(async () => (await canvas.boundingBox())!.width)
+    .toBeGreaterThan(before.width);
+});
+test("public metadata and private indexing rules are served without scripts", async ({
+  request,
+}) => {
+  for (const path of ["/", "/demo", "/privacy"]) {
+    const result = await request.get(path);
+    expect(result.status()).toBe(200);
+    expect(await result.text()).toContain(
+      `rel="canonical" href="https://pixelart.micutu.com${path}"`,
+    );
+  }
+  expect((await request.get("/room/1")).headers()["x-robots-tag"]).toBe(
+    "noindex, nofollow",
+  );
+  expect((await request.get("/api/session")).headers()["cache-control"]).toBe(
+    "no-store",
+  );
+  expect((await request.get("/.well-known/security.txt")).status()).toBe(200);
+  expect((await request.get("/og-image.png")).status()).toBe(200);
+});
+
+test("remix creates an owned private copy without changing the source", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/room/1");
+  await expect(
+    page.getByText("All changes saved", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Remix canvas", exact: true }).click();
+  await expect(page).not.toHaveURL(/\/room\/1$/);
+  await expect(page.getByText("PRIVATE ROOM", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("All changes saved", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Room settings", exact: true }),
+  ).toBeVisible();
 });

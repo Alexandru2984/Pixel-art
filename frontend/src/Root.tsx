@@ -13,6 +13,7 @@ import type { Session } from "./api";
 import { AppContext, readLocal, writeLocal } from "./state";
 import { Logo, ThemeButton, Modal } from "./components/UI";
 import Gallery from "./components/Gallery";
+import Privacy from "./components/Privacy";
 import SignIn from "./components/SignIn";
 import Studio from "./components/Studio";
 import "./studio.css";
@@ -173,6 +174,7 @@ export default function Root() {
         ) : (
           <Routes>
             <Route path="/" element={<Gallery />} />
+            <Route path="/privacy" element={<Privacy />} />
             <Route path="/auth" element={<SignIn />} />
             <Route path="/demo" element={<Studio demo key="demo" />} />
             <Route
@@ -198,6 +200,9 @@ export default function Root() {
         <footer className="site-footer">
           <Logo />
           <p>A small canvas for big ideas.</p>
+          <Link className="nav-link" to="/privacy">
+            Privacy
+          </Link>
           <a
             href="https://github.com/Alexandru2984/Pixel-art"
             target="_blank"

@@ -1,6 +1,9 @@
 # Security review and operating model
 
-## Baseline: 2026-12-01
+## Historical baseline: 2026-12-01
+
+These findings describe the pre-upgrade implementation. Current remediation and
+verification evidence are recorded in [RELEASE.md](RELEASE.md).
 
 Review of source, active systemd configuration, Nginx routing and aggregate schema
 metadata. No exploit requests were sent to production. Baseline database: one

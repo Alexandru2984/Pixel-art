@@ -183,14 +183,12 @@ export default function Gallery() {
             <button
               className="button secondary large"
               onClick={() =>
-                document
-                  .getElementById("gallery")
-                  ?.scrollIntoView({
-                    behavior: matchMedia("(prefers-reduced-motion: reduce)")
-                      .matches
-                      ? "instant"
-                      : "smooth",
-                  })
+                document.getElementById("gallery")?.scrollIntoView({
+                  behavior: matchMedia("(prefers-reduced-motion: reduce)")
+                    .matches
+                    ? "instant"
+                    : "smooth",
+                })
               }
             >
               Explore the gallery

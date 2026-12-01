@@ -39,7 +39,8 @@ def connected():
 def signature(file):
     with sqlite3.connect(file.as_uri() + '?mode=ro', uri=True) as db:
         records = db.execute('SELECT id,state_json FROM rooms ORDER BY id').fetchall()
-        return (db.execute('SELECT count(*) FROM users').fetchone()[0], len(records), hashlib.sha256(json.dumps(records).encode()).hexdigest())
+        users = db.execute('SELECT id,username,password_hash,created_at FROM users ORDER BY id').fetchall()
+        return (db.execute('SELECT count(*) FROM users').fetchone()[0], len(records), hashlib.sha256(json.dumps([users,records]).encode()).hexdigest())
 
 base.mkdir(parents=True, exist_ok=True)
 backups.mkdir(parents=True, exist_ok=True, mode=0o700)
