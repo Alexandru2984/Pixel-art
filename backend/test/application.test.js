@@ -1,0 +1,449 @@
+"use strict";
+const { test } = require("node:test");
+const A = require("node:assert/strict");
+const { randomUUID } = require("node:crypto");
+const { mkdtempSync, rmSync } = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { DatabaseSync } = require("node:sqlite");
+const { io } = require("socket.io-client");
+const { createApplication } = require("../application");
+const { openDatabase } = require("../storage");
+const S = require("../security");
+const origin = "http://pixel.test";
+async function fixture(t, database = ":memory:") {
+  const instance = createApplication({ database, origin, bcryptRounds: 4 });
+  await instance.ready;
+  await new Promise((resolve) =>
+    instance.server.listen(0, "127.0.0.1", resolve),
+  );
+  const base = "http://127.0.0.1:" + instance.server.address().port,
+    sockets = [];
+  t.after(async () => {
+    for (const socket of sockets) socket.disconnect();
+    await instance.close();
+  });
+  async function request(route, method = "GET", body, user, headers = {}) {
+    const response = await fetch(base + route, {
+      method,
+      headers: {
+        ...(method !== "GET"
+          ? { Origin: origin, "Content-Type": "application/json" }
+          : {}),
+        ...(user ? { Cookie: user.cookie, "X-CSRF-Token": user.csrf } : {}),
+        ...headers,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const type = response.headers.get("content-type") || "";
+    return {
+      status: response.status,
+      body: type.includes("json")
+        ? await response.json()
+        : await response.text(),
+      cookie: response.headers.get("set-cookie"),
+      headers: response.headers,
+    };
+  }
+  async function register(username) {
+    const r = await request("/api/register", "POST", {
+      username,
+      password: "correct horse battery",
+    });
+    A.equal(r.status, 200);
+    return { ...r.body, cookie: r.cookie.split(";")[0] };
+  }
+  async function socket(user, extra = {}) {
+    const s = io(base, {
+      transports: ["websocket"],
+      reconnection: false,
+      auth: { csrf: user?.csrf },
+      extraHeaders: {
+        Origin: origin,
+        ...(user ? { Cookie: user.cookie } : {}),
+        ...extra,
+      },
+    });
+    sockets.push(s);
+    await new Promise((resolve, reject) => {
+      s.once("connect", resolve);
+      s.once("connect_error", reject);
+    });
+    return s;
+  }
+  async function room(user, fields = {}) {
+    const r = await request(
+      "/api/rooms",
+      "POST",
+      { name: "Test art", width: 16, height: 16, ...fields },
+      user,
+    );
+    A.equal(r.status, 201);
+    return r.body;
+  }
+  return { ...instance, request, register, socket, room, base };
+}
+const emit = (socket, event, body) =>
+  new Promise((resolve, reject) =>
+    socket
+      .timeout(2000)
+      .emit(event, body, (error, result) =>
+        error ? reject(error) : resolve(result),
+      ),
+  );
+const paint = (socket, roomId, pixels) =>
+  emit(socket, "paint", { roomId, operationId: randomUUID(), pixels });
+
+test("security primitives reject malformed data and bound identities", () => {
+  for (const value of [null, [], 1, "bad"]) A.throws(() => S.object(value));
+  for (const value of [0.1, NaN, Infinity, -1, "1"])
+    A.throws(() => S.integer(value, 0, 10));
+  for (const value of [
+    "red",
+    "#fff",
+    "url(https://evil.test)",
+    "__proto__",
+    {},
+  ])
+    A.throws(() => S.color(value));
+  A.equal(S.same("é", "aa"), false);
+  A.equal(
+    S.cookieToken(
+      "pixel_session=" + "a".repeat(64) + "; pixel_session=" + "b".repeat(64),
+      "pixel_session",
+    ),
+    null,
+  );
+  const limit = new S.Limiter(2);
+  A.equal(limit.allow("a", 1), true);
+  A.equal(limit.allow("a", 1), false);
+  A.equal(limit.allow("b", 1), true);
+  A.equal(limit.allow("c", 1), false);
+  A.equal(limit.buckets.size, 2);
+});
+test("legacy migration preserves synthetic accounts and grid artwork", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pixel-migrate-")),
+    file = path.join(dir, "test.sqlite");
+  try {
+    const db = new DatabaseSync(file);
+    db.exec(
+      "CREATE TABLE users(id INTEGER PRIMARY KEY,username TEXT,password_hash TEXT,created_at TEXT); CREATE TABLE rooms(id INTEGER PRIMARY KEY,name TEXT,owner_id INTEGER,width INTEGER,height INTEGER,state_json TEXT,created_at TEXT);",
+    );
+    db.prepare("INSERT INTO users VALUES(1,?,?,?)").run(
+      "legacy",
+      "synthetic-hash",
+      "2026-01-01",
+    );
+    const grid = Array.from({ length: 16 }, () => Array(16).fill("#aa22bb"));
+    db.prepare("INSERT INTO rooms VALUES(1,?,1,16,16,?,?)").run(
+      "Kept",
+      JSON.stringify(grid),
+      "2026-01-01",
+    );
+    db.close();
+    const store = openDatabase(file);
+    A.equal(store.get("SELECT count(*) AS n FROM users").n, 1);
+    const room = store.get("SELECT * FROM rooms");
+    A.equal(S.readCanvas(room).state[200], "#aa22bb");
+    A.equal(room.visibility, "public");
+    A.equal(store.get("PRAGMA integrity_check").integrity_check, "ok");
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+test("origin, CSRF, secure cookies and legacy bearer rejection", async (t) => {
+  const f = await fixture(t),
+    user = await f.register("owner");
+  A.match(user.cookie, /pixel_session=/);
+  A.equal(
+    (
+      await f.request("/api/rooms", "POST", { name: "x" }, user, {
+        "X-CSRF-Token": "wrong",
+      })
+    ).status,
+    403,
+  );
+  A.equal(
+    (
+      await f.request(
+        "/api/register",
+        "POST",
+        { username: "evil", password: "long enough password" },
+        null,
+        { Origin: "https://evil.test" },
+      )
+    ).status,
+    403,
+  );
+  A.equal(
+    (
+      await f.request("/api/rooms", "POST", { name: "x" }, null, {
+        Authorization: "Bearer forged",
+      })
+    ).status,
+    401,
+  );
+  A.equal((await f.request("/api/session", "GET")).body.user, null);
+  A.equal(
+    (
+      await f.request("/api/login", "POST", {
+        username: "owner",
+        password: "wrong",
+      })
+    ).body.error,
+    "Username or password is incorrect.",
+  );
+  A.equal(
+    (
+      await f.request("/api/login", "POST", {
+        username: "nobody",
+        password: "wrong",
+      })
+    ).body.error,
+    "Username or password is incorrect.",
+  );
+  const secure = createApplication({
+    database: ":memory:",
+    origin: "https://pixel.test",
+    bcryptRounds: 4,
+  });
+  await secure.ready;
+  await new Promise((resolve) => secure.server.listen(0, "127.0.0.1", resolve));
+  try {
+    const r = await fetch(
+      "http://127.0.0.1:" + secure.server.address().port + "/api/register",
+      {
+        method: "POST",
+        headers: {
+          Origin: "https://pixel.test",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          username: "secure",
+          password: "long enough password",
+        }),
+      },
+    );
+    A.match(
+      r.headers.get("set-cookie"),
+      /^__Host-pixel_session=.*HttpOnly; SameSite=Strict; Max-Age=604800; Secure$/,
+    );
+  } finally {
+    await secure.close();
+  }
+});
+test("private rooms, invite roles, owner controls and revocation", async (t) => {
+  const f = await fixture(t),
+    owner = await f.register("owner"),
+    viewer = await f.register("viewer"),
+    room = await f.room(owner, { visibility: "private" });
+  A.equal((await f.request("/api/rooms/" + room.id)).status, 404);
+  A.equal(
+    (await f.request("/api/rooms/" + room.id, "GET", undefined, viewer)).status,
+    404,
+  );
+  const inv = await f.request(
+      `/api/rooms/${room.id}/invites`,
+      "POST",
+      { role: "viewer" },
+      owner,
+    ),
+    token = inv.body.url.split("#invite=")[1];
+  A.equal(
+    (await f.request(`/api/rooms/${room.id}/join`, "POST", { token }, viewer))
+      .status,
+    200,
+  );
+  const s = await f.socket(viewer);
+  A.equal(
+    (await emit(s, "join_room", { roomId: room.id })).room.role,
+    "viewer",
+  );
+  A.equal((await paint(s, room.id, [{ i: 0, color: "#ffffff" }])).status, 403);
+  A.equal(
+    (
+      await f.request(
+        "/api/rooms/" + room.id,
+        "PATCH",
+        { name: "stolen" },
+        viewer,
+      )
+    ).status,
+    403,
+  );
+  await f.request(
+    `/api/rooms/${room.id}/members/${viewer.user.id}`,
+    "DELETE",
+    undefined,
+    owner,
+  );
+  A.equal(
+    (await f.request("/api/rooms/" + room.id, "GET", undefined, viewer)).status,
+    404,
+  );
+  await f.request(`/api/rooms/${room.id}/invites`, "DELETE", undefined, owner);
+  A.equal(
+    (await f.request(`/api/rooms/${room.id}/join`, "POST", { token }, viewer))
+      .status,
+    404,
+  );
+});
+test("server orders concurrent clients, idempotency and conditional undo", async (t) => {
+  const f = await fixture(t),
+    a = await f.register("artist_a"),
+    b = await f.register("artist_b"),
+    room = await f.room(a),
+    sa = await f.socket(a),
+    sb = await f.socket(b);
+  await emit(sa, "join_room", { roomId: room.id });
+  await emit(sb, "join_room", { roomId: room.id });
+  const first = await paint(sa, room.id, [
+    { i: 0, color: "#ff0000" },
+    { i: 1, color: "#ff0000" },
+  ]);
+  A.equal(first.ok, true);
+  await paint(sb, room.id, [{ i: 0, color: "#0000ff" }]);
+  const undo = await emit(sa, "history", {
+    roomId: room.id,
+    operationId: randomUUID(),
+    target: first.operationId,
+  });
+  A.equal(undo.changed, 1);
+  let state = (await f.request("/api/rooms/" + room.id)).body;
+  A.equal(state.state[0], "#0000ff");
+  A.equal(state.state[1], null);
+  const repeat = await emit(sa, "paint", {
+    roomId: room.id,
+    operationId: first.operationId,
+    pixels: [{ i: 0, color: "#ffffff" }],
+  });
+  A.equal(repeat.duplicate, true);
+  A.equal(
+    (
+      await emit(sb, "paint", {
+        roomId: room.id,
+        operationId: first.operationId,
+        pixels: [{ i: 0, color: "#ffffff" }],
+      })
+    ).status,
+    409,
+  );
+  const redo = await emit(sa, "history", {
+    roomId: room.id,
+    operationId: randomUUID(),
+    target: undo.operationId,
+  });
+  A.equal(redo.changed, 1);
+  state = (await f.request("/api/rooms/" + room.id)).body;
+  A.equal(state.state[0], "#0000ff");
+  A.equal(state.state[1], "#ff0000");
+  const stale = await paint(sa, room.id, [
+    { i: 0, color: "#ffffff", expected: "#ff0000" },
+  ]);
+  A.equal(stale.changed, 0);
+});
+test("malformed packets cannot crash or partially apply a batch", async (t) => {
+  const f = await fixture(t),
+    user = await f.register("owner"),
+    room = await f.room(user),
+    s = await f.socket(user);
+  await emit(s, "join_room", { roomId: room.id });
+  for (const packet of [
+    null,
+    [],
+    {},
+    { roomId: room.id, operationId: randomUUID(), pixels: [null] },
+    {
+      roomId: room.id,
+      operationId: randomUUID(),
+      pixels: [{ i: 0.5, color: "#ffffff" }],
+    },
+    {
+      roomId: room.id,
+      operationId: randomUUID(),
+      pixels: [
+        { i: 0, color: "#ffffff" },
+        { i: 256, color: "#ffffff" },
+      ],
+    },
+    {
+      roomId: room.id,
+      operationId: randomUUID(),
+      pixels: [{ i: 0, color: "#fff" }],
+    },
+  ])
+    A.equal((await emit(s, "paint", packet)).ok, false);
+  const state = (await f.request("/api/rooms/" + room.id)).body;
+  A.equal(state.revision, 0);
+  A.equal(state.state[0], null);
+  A.equal((await paint(s, room.id, [{ i: 0, color: "#abcdef" }])).ok, true);
+  const guest = await f.socket();
+  await emit(guest, "join_room", { roomId: room.id });
+  A.equal((await paint(guest, room.id, [{ i: 0, color: null }])).status, 401);
+});
+test("logout revokes open sockets and locked rooms reject editors", async (t) => {
+  const f = await fixture(t),
+    a = await f.register("owner"),
+    b = await f.register("editor"),
+    room = await f.room(a),
+    s = await f.socket(b);
+  await emit(s, "join_room", { roomId: room.id });
+  await f.request("/api/rooms/" + room.id, "PATCH", { locked: true }, a);
+  A.equal((await paint(s, room.id, [{ i: 0, color: "#ffffff" }])).status, 403);
+  const disconnected = new Promise((resolve) => s.once("disconnect", resolve));
+  await f.request("/api/logout", "POST", {}, b);
+  await disconnected;
+  A.equal(
+    (await f.request("/api/session", "GET", undefined, b)).body.user,
+    null,
+  );
+  A.equal((await f.request("/api/rooms", "POST", {}, b)).status, 401);
+});
+test("acknowledged edits survive reopen; snapshots and gallery are bounded", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pixel-durable-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "test.sqlite"),
+    f = await fixture(t, file),
+    user = await f.register("owner"),
+    room = await f.room(user),
+    s = await f.socket(user);
+  await emit(s, "join_room", { roomId: room.id });
+  await paint(s, room.id, [{ i: 5, color: "#aabbcc" }]);
+  await f.request(
+    `/api/rooms/${room.id}/snapshots`,
+    "POST",
+    { name: "First" },
+    user,
+  );
+  await paint(s, room.id, [{ i: 5, color: null }]);
+  const snapshots = await f.request(
+    `/api/rooms/${room.id}/snapshots`,
+    "GET",
+    undefined,
+    user,
+  );
+  A.equal(snapshots.body.length, 1);
+  A.equal(
+    (
+      await f.request(
+        `/api/rooms/${room.id}/snapshots/${snapshots.body[0].id}/restore`,
+        "POST",
+        {},
+        user,
+      )
+    ).status,
+    200,
+  );
+  const other = openDatabase(file);
+  A.equal(
+    S.readCanvas(other.get("SELECT * FROM rooms WHERE id=?", room.id)).state[5],
+    "#aabbcc",
+  );
+  other.close();
+  const gallery = (await f.request("/api/rooms")).body;
+  A.equal(gallery.total, 1);
+  A.equal("state_json" in gallery.rooms[0], false);
+  A.equal("state" in gallery.rooms[0], false);
+  A.equal((await f.request("/api/rooms?q=%25")).body.total, 0);
+});
