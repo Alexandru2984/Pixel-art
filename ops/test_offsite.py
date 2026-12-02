@@ -37,7 +37,7 @@ class OffsiteTests(unittest.TestCase):
             db.executescript('''
               PRAGMA foreign_keys=ON;
               CREATE TABLE users(id INTEGER PRIMARY KEY,username TEXT,password_hash TEXT);
-              CREATE TABLE rooms(id INTEGER PRIMARY KEY,owner_id INTEGER REFERENCES users(id),state_json TEXT,width INTEGER DEFAULT 16,height INTEGER DEFAULT 16,layers_json TEXT);
+              CREATE TABLE rooms(id INTEGER PRIMARY KEY,owner_id INTEGER REFERENCES users(id),state_json TEXT,width INTEGER DEFAULT 16,height INTEGER DEFAULT 16,layers_json TEXT,animation_json TEXT,frames_count INTEGER DEFAULT 1);
               CREATE TABLE sessions(token_hash TEXT,user_id INTEGER REFERENCES users(id));
               CREATE TABLE invites(token_hash TEXT,room_id INTEGER REFERENCES rooms(id));
               INSERT INTO users VALUES(1,'synthetic_artist','synthetic-password-hash');
@@ -47,7 +47,9 @@ class OffsiteTests(unittest.TestCase):
             ''')
             hidden = [{'id': 'base', 'name': 'Hidden artwork', 'visible': False, 'locked': True, 'state': ['#abcdef'] + [None] * 255, 'versions': [0] * 256}]
             db.execute('UPDATE rooms SET state_json=?,layers_json=?', (json.dumps([None] * 256), json.dumps(hidden)))
-            db.execute('PRAGMA user_version=2')
+            frames = [{'id': 'base', 'name': 'First', 'duration': 125, 'layers': hidden}, {'id': '11111111-1111-4111-8111-111111111111', 'name': 'Secret sketch', 'duration': 240, 'layers': hidden}]
+            db.execute('UPDATE rooms SET animation_json=?,frames_count=2', (json.dumps(frames),))
+            db.execute('PRAGMA user_version=3')
             db.commit()
         self.original = O.digest(self.latest)
 
@@ -81,6 +83,12 @@ class OffsiteTests(unittest.TestCase):
                     hidden = json.loads(db.execute('SELECT layers_json FROM rooms').fetchone()[0])
                     self.assertFalse(hidden[0]['visible'])
                     self.assertEqual(hidden[0]['state'][0], '#abcdef')
+                    frames = json.loads(db.execute('SELECT animation_json FROM rooms').fetchone()[0])
+                    self.assertEqual(len(frames), 2)
+                    self.assertEqual(frames[1]['duration'], 240)
+                    self.assertEqual(frames[1]['layers'][0]['state'][0], '#abcdef')
+                    self.assertFalse(frames[1]['layers'][0]['visible'])
+                    self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 3)
             return result
         with mock.patch.object(O, 'inspect_database', side_effect=verify), mock.patch.dict(os.environ, {'RCLONE_CRYPT_NO_DATA_ENCRYPTION': 'true'}):
             status = self.upload()

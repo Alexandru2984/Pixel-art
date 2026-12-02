@@ -6,6 +6,15 @@ const MAX_FRAMES = 16;
 const DEFAULT_DURATION = 125;
 const cells = (frames, width, height) =>
   frames.reduce((n, f) => n + f.layers.length * width * height, 0);
+// Charge a conservative bound before parsing/copying stored frame stacks.
+const work = (room) =>
+  Math.min(
+    L.MAX_LAYER_PIXELS,
+    room.width *
+      room.height *
+      L.layerLimit(room.width, room.height) *
+      (room.frames_count || 1),
+  );
 function name(value) {
   const result = S.text(value, 32, 1);
   S.assert(
@@ -196,6 +205,7 @@ module.exports = {
   MAX_FRAMES,
   DEFAULT_DURATION,
   cells,
+  work,
   validate,
   read,
   publicFrames,

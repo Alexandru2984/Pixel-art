@@ -209,6 +209,11 @@ test("painting and undo are isolated by frame even when layer IDs match", async 
   const secondPaint = await paint(b, room.id, second, "#0000ff");
   T.equal(firstPaint.frameId, "base");
   T.equal(secondPaint.frameId, second);
+  T.equal((await emit(a, "cursor", { x: 0, y: 0, frameId: second })).ok, true);
+  T.equal(
+    (await emit(a, "cursor", { x: 0, y: 0, frameId: "__proto__" })).status,
+    400,
+  );
   let state = (await f.req(`/rooms/${room.id}`)).data;
   T.equal(state.state[0], "#ff0000");
   T.equal(state.frames[1].layers[0].state[0], "#0000ff");
@@ -256,6 +261,10 @@ test("painting and undo are isolated by frame even when layer IDs match", async 
 });
 
 test("frame count and total cel pixels are bounded independently", async (t) => {
+  T.equal(A.work({ width: 16, height: 16, frames_count: 1 }), 2048);
+  T.equal(A.work({ width: 16, height: 16, frames_count: 16 }), 32768);
+  T.equal(A.work({ width: 32, height: 32, frames_count: 16 }), 65536);
+  T.equal(A.work({ width: 128, height: 128, frames_count: 4 }), 65536);
   const f = await fixture(t),
     owner = await f.register("owner"),
     room = await f.room(owner);

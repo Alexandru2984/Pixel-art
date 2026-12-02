@@ -10,11 +10,30 @@ import subprocess
 import tempfile
 import time
 import unittest
-from release_policy import assert_compatible, protected_signature
+from release_policy import assert_compatible, protected_signature, own_database_files
 
 REPO = Path(__file__).resolve().parents[1]
 
 class RecoveryTests(unittest.TestCase):
+    def test_sqlite_permissions_cover_sidecars_and_refuse_symbolic_links(self):
+        with tempfile.TemporaryDirectory(prefix='pixel-wal-owner-') as name:
+            database = Path(name) / 'data.sqlite'
+            for suffix in ('', '-wal', '-shm'):
+                Path(str(database) + suffix).write_bytes(b'synthetic')
+            own_database_files(database, os.getuid(), os.getgid())
+            for suffix in ('', '-wal', '-shm'):
+                self.assertEqual(Path(str(database) + suffix).stat().st_mode & 0o777, 0o600)
+            target = Path(name) / 'unrelated'
+            target.write_bytes(b'protected')
+            target.chmod(0o640)
+            sidecar = Path(str(database) + '-wal')
+            sidecar.unlink()
+            sidecar.symlink_to(target)
+            with self.assertRaises(OSError):
+                own_database_files(database, os.getuid(), os.getgid())
+            self.assertEqual(target.stat().st_mode & 0o777, 0o640)
+            self.assertEqual(target.read_bytes(), b'protected')
+
     def test_release_policy_refuses_database_downgrades(self):
         with tempfile.TemporaryDirectory(prefix='pixel-schema-policy-') as name:
             directory = Path(name)
@@ -56,9 +75,9 @@ class RecoveryTests(unittest.TestCase):
             subprocess.run(command, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             self.assertEqual(protected_signature(database, before['columns']), before)
             with sqlite3.connect(database) as db:
-                self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 2)
+                self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 3)
                 self.assertIsNone(db.execute('SELECT layers_json FROM rooms').fetchone()[0])
-                db.execute('PRAGMA user_version=3')
+                db.execute('PRAGMA user_version=4')
             self.assertNotEqual(subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE).returncode, 0)
             self.assertEqual(protected_signature(database, before['columns']), before)
 

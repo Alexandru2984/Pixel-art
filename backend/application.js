@@ -377,12 +377,7 @@ function createApplication(options = {}) {
       429,
     );
     assert(
-      limiter.allow(
-        "structure-work",
-        16777216,
-        60000,
-        room.width * room.height * L.layerLimit(room.width, room.height),
-      ),
+      limiter.allow("structure-work", 16777216, 60000, A.work(room)),
       "Project processing is busy. Try again shortly.",
       429,
     );

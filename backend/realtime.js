@@ -11,7 +11,8 @@ const {
   Problem,
 } = require("./security");
 const { randomUUID } = require("node:crypto");
-const { layerLimit } = require("./layers");
+const { layerId } = require("./layers");
+const A = require("./animation");
 function attachRealtime(
   server,
   { origin, session, limiter, domain, isClosing },
@@ -201,12 +202,7 @@ function attachRealtime(
       const room = domain.roomFor(packet.roomId, user);
       domain.editable(room);
       assert(
-        limiter.allow(
-          "drawing-work",
-          33554432,
-          60000,
-          room.width * room.height * layerLimit(room.width, room.height),
-        ),
+        limiter.allow("drawing-work", 33554432, 60000, A.work(room)),
         "Drawing is busy. Reconnect in a moment.",
         429,
       );
@@ -227,12 +223,7 @@ function attachRealtime(
       const room = domain.roomFor(packet.roomId, user);
       domain.editable(room);
       assert(
-        limiter.allow(
-          "drawing-work",
-          33554432,
-          60000,
-          room.width * room.height * layerLimit(room.width, room.height),
-        ),
+        limiter.allow("drawing-work", 33554432, 60000, A.work(room)),
         "Drawing is busy. Reconnect in a moment.",
         429,
       );
@@ -246,6 +237,7 @@ function attachRealtime(
         y = integer(packet.y, 0, room.height - 1);
       socket.to("room:" + room.id).volatile.emit("cursor", {
         id: socket.id,
+        frameId: layerId(packet.frameId ?? "base"),
         x,
         y,
         username: user?.username || "Visitor",

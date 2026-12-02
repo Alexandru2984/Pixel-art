@@ -10,7 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import time
-from release_policy import assert_compatible, protected_signature
+from release_policy import assert_compatible, protected_signature, own_database_files
 
 assert os.geteuid() == 0, 'Run deployment with sudo'
 assert len(sys.argv) == 2 and re.fullmatch('[a-f0-9]{40}', sys.argv[1]), 'Supply the prepared full commit SHA'
@@ -85,12 +85,12 @@ try:
         with sqlite3.connect(old_database.as_uri() + '?mode=ro', uri=True) as src:
             with sqlite3.connect(database) as dst:
                 src.backup(dst)
-    os.chown(database, account.pw_uid, account.pw_gid)
-    database.chmod(0o600)
+    own_database_files(database, account.pw_uid, account.pw_gid)
     # Migrate and verify while the service is stopped, before public clients can reconnect.
     run('runuser', '-u', 'pixelart', '--', '/opt/pixel-art/runtime/node-v24.23.0-linux-x64/bin/node', '-e',
         'const {openDatabase}=require(process.argv[1]);openDatabase(process.argv[2]).close()', str(release / 'backend/storage.js'), str(database))
     assert protected_signature(database, before['columns']) == before, 'Migration changed existing account/artwork data'
+    own_database_files(database, account.pw_uid, account.pw_gid)
     candidate = base / 'next'
     candidate.symlink_to(release)
     os.replace(candidate, base / 'current')
