@@ -1,4 +1,4 @@
-# Pixel Art Studio 2.2 release evidence
+# Pixel Art Studio 2.3 release evidence
 
 Date: 2026-12-02 (Europe/Bucharest).
 
@@ -155,6 +155,26 @@ The final proxy template and deployment guard handling are tracked in `ops/`.
 - Both full dependency audits report zero known vulnerabilities. Application and
   operating stages are committed using the repository owner's existing identity,
   with no assistant/coauthor attribution. Source is pushed after live verification.
+
+## Templates and device projects 2.3
+
+- 97 isolated cases pass: 31 backend, 24 drawing/animation/template/storage engine,
+  7 operating, 7 encrypted recovery and 28 Chromium scenarios. Tests validate all
+  96 starter combinations without counting each combination as a separate case.
+- New browser scenarios cover filtering/favorites, palette/size customization,
+  editable animation downloads, shared links without automatic replacement,
+  preservation of the old canvas, rename/duplicate/download/delete/reopen,
+  full/corrupt storage with download fallback, and a stale editor tab.
+- Both themes and the template/device flows work at 320px. Desktop and mobile
+  screenshots were visually reviewed. Browser scenarios reject console/application
+  errors. TypeScript, lint and source-format checks pass.
+- Direct and client navigation agree on titles, descriptions, canonical/social
+  metadata and indexing. Template fallback HTML describes the library without
+  scripts. Device/account/workspace/unknown paths are noindex, with fixed metadata
+  excluding arbitrary parameters and artwork.
+- SQLite remains schema 3. No new production data stores, vendor integrations or
+  dependency packages were added. Local device copies remain outside VPS backups.
+  See [TEMPLATES.md](TEMPLATES.md) for storage/recovery boundaries.
 
 ## Remaining limits
 

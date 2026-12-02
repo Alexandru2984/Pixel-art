@@ -110,3 +110,34 @@ returns database/WAL/SHM/journal ownership and mode to the application account b
 migration and startup, using O_NOFOLLOW and regular-file checks. Regression checks
 reject a synthetic sidecar symlink without changing its target. Encrypted recovery
 fixtures preserve schema 3, frame timings and hidden layer pixels.
+
+## Template and device-project release controls
+
+The main new risks are accidental overwrite across tabs, quota/corrupt local data
+and unwanted publication through metadata. Template IDs, palettes and scale values
+are chosen from explicit allowlists before rendering. All 96 variants pass client
+and independent server project validators; previews use Canvas and no remote assets
+or injected HTML. Shared links open a customization step and carry no user artwork.
+
+Device storage has eight-slot, 3 MB combined and 1 MB per-project bounds. Prior
+local work is archived/verified before replacement. Expected state checks reject
+stale tabs, and library operations use browser locks when available; older browsers
+retain synchronous checks. Corrupt storage fails closed, quota/final-write failures
+retain the prior canvas, and explicit removal is confirmed in the UI. Autosave
+conflicts and storage errors are visible; export provides a recovery path. Tests
+cover these cases, including lock release after failure and native two-tab flows.
+
+This data stays in the browser profile and can be read by anyone using it. It is
+outside VPS/Drive backups; the UI and privacy page explain deletion/storage limits.
+No new vendors, server-side data stores, credentials or public mutation endpoints
+are added. Metadata comes from fixed public copy, excludes arbitrary parameters
+and identities, and is synchronized across direct/client navigation. Device,
+account/workspace and unknown routes are noindex/nofollow. Existing CSP, HTTP
+limits, session authorization and production isolation remain in force.
+
+The incident/recovery path remains SECURITY.md/OPERATIONS.md: preserve evidence,
+revoke server sessions for compromise, use files/device copies/checkpoints for
+artwork recovery and verified offsite snapshots for server recovery. No monetary
+loss estimate or new compliance certification is asserted. Readiness/offsite
+failures are detected by existing timers/journal; there is no new external alert
+channel. No new vendor or contractual data-sharing boundary is introduced.

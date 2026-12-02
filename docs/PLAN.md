@@ -80,6 +80,24 @@ paid services or new hosting provider is required.
 - Verify two-client editing, recovery, preview/timing, PNG pixels, maximum projects,
   mobile controls, copied-data migration and encrypted schema-3 recovery.
 
+## Template and device project acceptance
+
+- Ship twelve curated native pixel-art starters, four palettes and two bounded
+  sizes; three starters include four editable animation frames. Validate all 96
+  variants independently on the client and server.
+- Provide category/search/favorite filters, manual animated preview, shareable
+  customization links and a rotating UTC daily prompt. Links never start a
+  replacement automatically and accept only known IDs/palettes/sizes.
+- Offer eight browser-local copies within 3 MB, with rename/duplicate/download,
+  explicit delete and safe open. Preserve the previous local draft before replacing
+  it; full, unavailable or corrupt storage never silently clears the prior data.
+- Detect stale autosave actions across tabs. Keep private user data in the browser
+  until explicitly saving a room; exports contain only known project fields.
+- Verify mobile at 320px in both themes, independent frame/layer data, quota/corrupt
+  paths, archival/reopen, stale tabs, no browser errors and public/private metadata.
+- Keep schema 3 and existing VPS hosting. Run protected-field, backup, live-domain,
+  dependency and CI/security checks; push only after rollout verification.
+
 ## Later product opportunities
 
 The offsite follow-up uses the configured encrypted Google Drive remote, verifies
@@ -88,5 +106,5 @@ freshness independently of application readiness. Local and remote retention are
 separate; network failure cannot prune recovery points.
 
 GIF/video export, layer merging, moderated community challenges
-and a public template library are separate future projects.
+and community template submissions are separate future projects.
 They need format, moderation and resource-budget design before being promised.

@@ -177,7 +177,7 @@ function createApplication(options = {}) {
   app.use(express.json({ limit: "1mb", strict: true }));
   app.get("/api/health", (_req, res) => {
     store.get("SELECT 1");
-    res.json({ status: "ok", version: "2.2.0" });
+    res.json({ status: "ok", version: "2.3.0" });
   });
   app.get("/api/session", (req, res) => {
     const s = session(req);

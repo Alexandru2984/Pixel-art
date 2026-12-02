@@ -1,4 +1,4 @@
-# Pixel Art Studio 2.2
+# Pixel Art Studio 2.3
 
 A complete browser workspace for collaborative pixel art, hosted at
 **https://pixelart.micutu.com**. React/TypeScript, Canvas 2D, Express, Socket.IO and
@@ -7,6 +7,12 @@ SQLite. Node 24 is required. No paid API or external image service is needed.
 ## Create
 
 - Try an anonymous local canvas immediately, with browser-local draft recovery.
+- Start from 12 editable templates: worlds, sprites, patterns and four-frame
+  animations. Customize four palettes/two sizes, filter/favorite and share starters.
+- Follow a daily creative prompt, rotating at midnight UTC.
+- Keep eight device projects (3 MB total): save, rename, duplicate, download,
+  reopen and remove copies. Opening a starter archives the prior local canvas;
+  stale tabs stop autosaving over newer work. See [the library contract](docs/TEMPLATES.md).
 - Pencil/eraser with continuous strokes and five sizes; fill, eyedropper, line,
   outlined/filled rectangle and ellipse, horizontal/vertical mirror drawing.
 - Marquee selections, move, flip, 90-degree rotation, select-all and deletion.
