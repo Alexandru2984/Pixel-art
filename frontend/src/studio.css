@@ -1447,11 +1447,127 @@ kbd {
   display: none;
   margin-left: auto;
 }
+.layer-panel,
 .color-panel {
   overflow-y: auto;
   flex: 1;
   min-height: 0;
   scrollbar-width: thin;
+}
+.sidebar-tabs {
+  gap: 12px;
+  padding-inline: 12px;
+}
+.sidebar-tabs > button:not(.icon-button) {
+  font-size: 0.875rem;
+}
+.canvas-coordinate-label {
+  max-width: calc(100% - 48px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.layer-heading h2 {
+  font-size: 1.125rem;
+  margin: 8px 0 14px;
+}
+.layer-heading h2 span {
+  font-size: 0.875rem;
+  color: var(--muted);
+  font-weight: 400;
+  margin-left: 6px;
+}
+.layer-heading > p {
+  margin-top: 12px;
+}
+.layer-list {
+  display: grid;
+  gap: 6px;
+  padding: 12px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.layer-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  min-width: 0;
+}
+.layer-row.active {
+  border-color: var(--accent);
+  background: var(--raised);
+}
+.layer-select {
+  min-width: 0;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  text-align: left;
+}
+.layer-select > span {
+  min-width: 0;
+}
+.layer-select strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.875rem;
+}
+.layer-select small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.layer-thumbnail {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: repeating-conic-gradient(
+      var(--checker) 0% 25%,
+      transparent 0% 50%
+    )
+    0 / 8px 8px;
+}
+.layer-hidden .layer-thumbnail {
+  opacity: 0.5;
+}
+.layer-row > .icon-button {
+  width: 32px;
+  height: 40px;
+  min-width: 32px;
+  padding: 0;
+}
+.layer-controls {
+  display: grid;
+  gap: 12px;
+}
+.layer-controls .form-stack,
+.layer-controls input {
+  min-width: 0;
+  width: 100%;
+}
+.layer-order-controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.layer-order-controls button {
+  min-height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised);
+  font-size: 0.875rem;
 }
 .panel-section {
   padding: 20px 18px;

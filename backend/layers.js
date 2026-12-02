@@ -18,7 +18,17 @@ function pixels(value, length) {
     Array.isArray(value) && value.length === length,
     "Invalid layer pixels",
   );
-  return value.map(S.color);
+  return Array.from(value, S.color);
+}
+function layerName(value) {
+  const name = S.text(value, 32, 1);
+  S.assert(
+    !Array.from(name).some(
+      (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127,
+    ),
+    "Invalid layer name",
+  );
+  return name;
 }
 function composite(layers, length) {
   const result = Array(length).fill(null);
@@ -48,7 +58,7 @@ function validate(layers, width, height, internal = false) {
     );
     const result = {
       id,
-      name: S.text(p.name, 32, 1),
+      name: layerName(p.name),
       visible: p.visible,
       locked: p.locked,
       state: pixels(p.state, length),
@@ -166,7 +176,7 @@ function change(layers, action, width, height) {
   } else {
     S.assert(index >= 0, "Layer not found", 404);
     const layer = next[index];
-    if (action.action === "rename") layer.name = S.text(action.name, 32, 1);
+    if (action.action === "rename") layer.name = layerName(action.name);
     else if (action.action === "visibility" || action.action === "lock") {
       const field = action.action === "visibility" ? "visible" : "locked";
       S.assert(typeof action[field] === "boolean", "Invalid layer setting");

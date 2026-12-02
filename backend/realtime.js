@@ -226,6 +226,16 @@ function attachRealtime(
       assert(typeof packet.target === "string", "Missing history target");
       const room = domain.roomFor(packet.roomId, user);
       domain.editable(room);
+      assert(
+        limiter.allow(
+          "drawing-work",
+          33554432,
+          60000,
+          room.width * room.height * layerLimit(room.width, room.height),
+        ),
+        "Drawing is busy. Reconnect in a moment.",
+        429,
+      );
       const result = domain.paint(user, room, packet, packet.target);
       if (!result.duplicate) broadcast(room.id, "painted", result);
       return result;

@@ -2,12 +2,24 @@ import { useEffect, useRef, useState } from "react";
 import { io } from "socket.io-client";
 import type { Socket } from "socket.io-client";
 import { api } from "./api";
-import type { Change, Pixel, Project } from "./editor";
-import { parseProject, sampleArt } from "./editor";
+import type { Change, Pixel, Project, Layer, LayerAction } from "./editor";
+import {
+  parseProject,
+  sampleArt,
+  composite,
+  changeLayers,
+  layerLimit,
+} from "./editor";
 import { readLocal, writeLocal, useApp } from "./state";
 import type { RoomMeta } from "./components/Gallery";
-export type RoomData = RoomMeta & { state: Pixel[] };
-type History = { id?: string; pixels?: Change[] };
+export type RoomData = RoomMeta & {
+  state: Pixel[];
+  layers: Layer[];
+  layersRevision: number;
+  historyEpoch: number;
+  layerLimit: number;
+};
+type History = { id?: string; pixels?: Change[]; layerId: string };
 type Result = {
   ok: boolean;
   error?: string;
@@ -16,6 +28,8 @@ type Result = {
   skipped: number;
   revision: number;
   pixels: Change[];
+  layerId: string;
+  status?: number;
 };
 export type Participant = {
   id: string;
@@ -36,13 +50,13 @@ export type Cursor = {
   at: number;
 };
 function demoRoom(): RoomData {
-  let project: Project = {
+  let project = parseProject({
     format: "pixel-art-v1",
     name: "My little world",
     width: 32,
     height: 32,
     state: sampleArt(),
-  };
+  });
   try {
     const saved = readLocal("draft", "");
     if (saved) project = parseProject(JSON.parse(saved));
@@ -56,6 +70,10 @@ function demoRoom(): RoomData {
     width: project.width,
     height: project.height,
     state: project.state,
+    layers: project.layers,
+    layersRevision: 0,
+    historyEpoch: 0,
+    layerLimit: layerLimit(project.width, project.height),
     visibility: "private",
     collaboration: "invite",
     locked: false,
@@ -76,6 +94,9 @@ export function useRoom(roomId: number, isDemo: boolean) {
     [localSaved, setLocalSaved] = useState(true),
     [undo, setUndo] = useState<History[]>([]),
     [redo, setRedo] = useState<History[]>([]),
+    [activeLayerId, setActiveLayerId] = useState(
+      () => room?.layers.at(-1)?.id || "base",
+    ),
     [people, setPeople] = useState<Participant[]>([]),
     [messages, setMessages] = useState<Message[]>([]),
     [cursors, setCursors] = useState<Record<string, Cursor>>({});
@@ -83,10 +104,45 @@ export function useRoom(roomId: number, isDemo: boolean) {
   const socket = useRef<Socket | null>(null),
     current = useRef(room),
     busy = useRef(false),
+    selected = useRef(activeLayerId),
+    routeId = useRef(isDemo ? 0 : roomId),
     lastCursor = useRef(0);
+  routeId.current = isDemo ? 0 : roomId;
   function update(next: RoomData) {
+    if (next.id !== routeId.current) return;
+    const old = current.current;
+    if (old?.id === next.id && old.revision > next.revision) return;
+    if (old && old.historyEpoch !== next.historyEpoch) {
+      setUndo([]);
+      setRedo([]);
+    } else {
+      const keep = (entries: History[]) =>
+        entries.filter((entry) =>
+          next.layers.some((l) => l.id === entry.layerId),
+        );
+      setUndo(keep);
+      setRedo(keep);
+    }
+    const chosen =
+      next.layers.find((l) => l.id === selected.current) ||
+      next.layers
+        .slice()
+        .reverse()
+        .find((l) => l.visible && !l.locked) ||
+      next.layers.at(-1)!;
+    selected.current = chosen.id;
+    setActiveLayerId(chosen.id);
     current.current = next;
     setRoom(next);
+  }
+  function selectLayer(id: string) {
+    if (busy.current || !current.current?.layers.some((l) => l.id === id))
+      return;
+    selected.current = id;
+    setActiveLayerId(id);
+  }
+  async function resync() {
+    if (!isDemo) update(await api<RoomData>(`/rooms/${roomId}`));
   }
   useEffect(() => {
     if (isDemo) return;
@@ -120,11 +176,27 @@ export function useRoom(roomId: number, isDemo: boolean) {
             result.revision <= current.current.revision
           )
             return;
-          const next = current.current.state.slice();
-          for (const p of result.pixels) next[p.i] = p.color;
+          const r = current.current,
+            target = r.layers.find((l) => l.id === result.layerId);
+          if (!target || result.revision !== r.revision + 1) {
+            void api<RoomData>(`/rooms/${roomId}`)
+              .then((data) => {
+                if (active) update(data);
+              })
+              .catch(() => {
+                if (active) setConnection("offline");
+              });
+            return;
+          }
+          const pixels = target.state.slice();
+          for (const p of result.pixels) pixels[p.i] = p.color;
+          const layers = r.layers.map((l) =>
+            l.id === target.id ? { ...l, state: pixels } : l,
+          );
           update({
-            ...current.current,
-            state: next,
+            ...r,
+            layers,
+            state: composite(layers, r.width * r.height),
             revision: result.revision,
           });
         });
@@ -245,11 +317,12 @@ export function useRoom(roomId: number, isDemo: boolean) {
         writeLocal(
           "draft",
           JSON.stringify({
-            format: "pixel-art-v1",
+            format: "pixel-art-v2",
             name: room.name,
             width: room.width,
             height: room.height,
             state: room.state,
+            layers: room.layers,
           }),
         ),
       );
@@ -269,45 +342,75 @@ export function useRoom(roomId: number, isDemo: boolean) {
                 ),
               )
             : !result?.ok
-              ? reject(new Error(result?.error || "The operation failed."))
+              ? reject(
+                  Object.assign(
+                    new Error(result?.error || "The operation failed."),
+                    { status: result?.status },
+                  ),
+                )
               : resolve(result),
         ),
     );
   }
-  async function commit(changes: Change[]) {
+  async function commit(changes: Change[], requestedLayer = selected.current) {
     const r = current.current;
     if (!r || !changes.length || busy.current) return;
     busy.current = true;
     setPending(true);
     try {
+      const layer = r.layers.find((l) => l.id === requestedLayer);
+      if (!layer || !layer.visible || layer.locked)
+        throw Object.assign(
+          new Error("Choose a visible, unlocked layer before editing."),
+          { status: 403 },
+        );
       if (isDemo) {
-        const next = r.state.slice(),
+        const next = layer.state.slice(),
           inverse: Change[] = [];
         for (const p of changes)
           if (p.color !== next[p.i]) {
             inverse.push({ i: p.i, color: next[p.i] });
             next[p.i] = p.color;
           }
-        update({ ...r, state: next, revision: r.revision + 1 });
-        setUndo((old) => [...old.slice(-99), { pixels: inverse }]);
+        const layers = r.layers.map((l) =>
+          l.id === layer.id ? { ...l, state: next } : l,
+        );
+        update({
+          ...r,
+          layers,
+          state: composite(layers, next.length),
+          revision: r.revision + 1,
+        });
+        setUndo((old) => [
+          ...old.slice(-99),
+          { pixels: inverse, layerId: layer.id },
+        ]);
       } else {
         const result = await send("paint", {
           roomId,
           operationId: crypto.randomUUID(),
           pixels: changes,
+          layerId: layer.id,
         });
         if (result.changed)
-          setUndo((old) => [...old.slice(-199), { id: result.operationId }]);
+          setUndo((old) => [
+            ...old.slice(-199),
+            { id: result.operationId, layerId: result.layerId },
+          ]);
         if (result.skipped)
           notify(`${result.skipped} pixels kept their newer changes.`);
       }
       setRedo([]);
     } catch (e) {
       notify((e as Error).message);
-      if (!isDemo) {
+      if (
+        !isDemo &&
+        (!(e as { status?: number }).status ||
+          [401, 429].includes((e as { status: number }).status))
+      ) {
         setConnection("offline");
         socket.current?.disconnect();
-      }
+      } else if (!isDemo) await resync().catch(() => setConnection("offline"));
     } finally {
       busy.current = false;
       setPending(false);
@@ -321,26 +424,49 @@ export function useRoom(roomId: number, isDemo: boolean) {
     busy.current = true;
     setPending(true);
     try {
+      const target = r.layers.find((l) => l.id === entry.layerId);
+      if (!target || !target.visible || target.locked)
+        throw new Error(
+          target
+            ? `Show and unlock “${target.name}” before using its history.`
+            : "That layer no longer exists.",
+        );
       let opposite: History;
       if (isDemo) {
-        const next = r.state.slice(),
+        const layer = r.layers.find((l) => l.id === entry.layerId);
+        if (!layer || !layer.visible || layer.locked)
+          throw new Error(
+            "Unlock and show that layer before using its history.",
+          );
+        const next = layer.state.slice(),
           inverse: Change[] = [];
         for (const p of entry.pixels || []) {
           inverse.push({ i: p.i, color: next[p.i] });
           next[p.i] = p.color;
         }
-        update({ ...r, state: next, revision: r.revision + 1 });
-        opposite = { pixels: inverse };
+        const layers = r.layers.map((l) =>
+          l.id === layer.id ? { ...l, state: next } : l,
+        );
+        update({
+          ...r,
+          layers,
+          state: composite(layers, next.length),
+          revision: r.revision + 1,
+        });
+        opposite = { pixels: inverse, layerId: layer.id };
       } else {
         const result = await send("history", {
           roomId,
           operationId: crypto.randomUUID(),
           target: entry.id,
+          layerId: entry.layerId,
         });
-        opposite = { id: result.operationId };
+        opposite = { id: result.operationId, layerId: result.layerId };
         if (!result.changed)
           notify("Newer contributions were kept. Nothing was overwritten.");
       }
+      selected.current = opposite.layerId;
+      setActiveLayerId(opposite.layerId);
       if (direction === "undo") {
         setUndo((old) => old.slice(0, -1));
         setRedo((old) => [...old, opposite]);
@@ -367,9 +493,81 @@ export function useRoom(roomId: number, isDemo: boolean) {
   function replaceDemo(project: Project) {
     if (!isDemo) return;
     const r = current.current!;
-    update({ ...r, ...project, revision: r.revision + 1 });
+    const normalized = parseProject(project);
+    update({
+      ...r,
+      ...normalized,
+      revision: r.revision + 1,
+      layersRevision: r.layersRevision + 1,
+      historyEpoch: r.historyEpoch + 1,
+      layerLimit: layerLimit(normalized.width, normalized.height),
+    });
     setUndo([]);
     setRedo([]);
+  }
+  async function editLayers(action: LayerAction) {
+    const r = current.current;
+    if (!r || busy.current) return;
+    busy.current = true;
+    setPending(true);
+    try {
+      let focus: string;
+      if (isDemo) {
+        const result = changeLayers(r.layers, action, r.width, r.height);
+        update({
+          ...r,
+          layers: result.layers,
+          state: composite(result.layers, r.width * r.height),
+          revision: r.revision + 1,
+          layersRevision: r.layersRevision + 1,
+        });
+        focus = result.focusLayerId;
+      } else {
+        const result = await api<{ room: RoomData; focusLayerId: string }>(
+          `/rooms/${roomId}/layers`,
+          "POST",
+          {
+            ...action,
+            operationId: crypto.randomUUID(),
+            expectedRevision: r.layersRevision,
+          },
+        );
+        update(result.room);
+        focus = result.focusLayerId;
+      }
+      if (current.current?.layers.some((l) => l.id === focus)) {
+        selected.current = focus;
+        setActiveLayerId(focus);
+      }
+    } catch (e) {
+      notify((e as Error).message);
+      if (!isDemo) await resync().catch(() => setConnection("offline"));
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  }
+  async function replaceProject(project: Project) {
+    const r = current.current;
+    if (!r || busy.current) return;
+    if (isDemo) {
+      replaceDemo(project);
+      return;
+    }
+    busy.current = true;
+    setPending(true);
+    try {
+      update(
+        await api<RoomData>(`/rooms/${roomId}/project`, "POST", {
+          ...project,
+          expectedRevision: r.revision,
+        }),
+      );
+      notify("Project opened. The previous layers are saved in a checkpoint.");
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
   }
   function reconnect() {
     setError("");
@@ -393,5 +591,9 @@ export function useRoom(roomId: number, isDemo: boolean) {
     chat,
     replaceDemo,
     reconnect,
+    activeLayerId,
+    selectLayer,
+    editLayers,
+    replaceProject,
   };
 }

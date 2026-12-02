@@ -403,7 +403,7 @@ export default function RoomDialog({
                       await api(
                         `/rooms/${room.id}/snapshots/${s.id}/restore`,
                         "POST",
-                        {},
+                        { expectedRevision: room.revision },
                       );
                       notify("Checkpoint restored.");
                       onClose();

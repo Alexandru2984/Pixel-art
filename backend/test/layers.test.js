@@ -8,6 +8,7 @@ const path = require("node:path");
 const { io } = require("socket.io-client");
 const { createApplication } = require("../application");
 const L = require("../layers");
+const { openDatabase } = require("../storage");
 const origin = "http://layers.test";
 async function fixture(t) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "pixel-layers-"));
@@ -88,7 +89,15 @@ async function fixture(t) {
       user,
     );
   }
-  return { ...app, request, register, socket, room, action };
+  return {
+    ...app,
+    database: path.join(dir, "layers.sqlite"),
+    request,
+    register,
+    socket,
+    room,
+    action,
+  };
 }
 const emit = (s, name, data) =>
   new Promise((resolve, reject) =>
@@ -303,6 +312,17 @@ test("layered projects, private remixes and checkpoints preserve every layer", a
   A.equal(restored.status, 200);
   A.deepEqual(restored.data.layers, saved.layers);
   A.equal(restored.data.historyEpoch, 1);
+  const reopened = openDatabase(f.database);
+  try {
+    A.deepEqual(
+      L.publicLayers(
+        L.read(reopened.get("SELECT * FROM rooms WHERE id=?", room.id)),
+      ),
+      saved.layers,
+    );
+  } finally {
+    reopened.close();
+  }
   A.equal(
     f.store.get("SELECT count(*) AS n FROM operations WHERE room_id=?", room.id)
       .n,
@@ -320,6 +340,38 @@ test("layered projects, private remixes and checkpoints preserve every layer", a
     owner,
   );
   A.equal(stale.status, 409);
+});
+
+test("maximum layered projects fit HTTP and socket budgets without flattening hidden data", async (t) => {
+  const f = await fixture(t),
+    owner = await f.register("owner");
+  const layers = Array.from({ length: 8 }, (_, i) => ({
+    id:
+      i === 0
+        ? "base"
+        : `11111111-1111-4111-8111-${String(i).padStart(12, "0")}`,
+    name: "Layer " + i,
+    visible: i !== 7,
+    locked: i === 7,
+    state: Array(128 * 64).fill(i === 7 ? "#ff0000" : "#abcdef"),
+  }));
+  const project = {
+    format: "pixel-art-v2",
+    name: "At capacity",
+    width: 128,
+    height: 64,
+    state: L.composite(layers, 128 * 64),
+    layers,
+  };
+  const result = await f.request("/import", "POST", project, owner);
+  A.equal(result.status, 201);
+  const socket = await f.socket(owner),
+    joined = await emit(socket, "join_room", { roomId: result.data.id });
+  A.equal(joined.ok, true);
+  A.equal(joined.room.layers.length, 8);
+  A.equal(joined.room.state[0], "#abcdef");
+  A.equal(joined.room.layers[7].state[0], "#ff0000");
+  A.equal((await f.action(owner, result.data.id, "add")).status, 409);
 });
 
 test("invalid layers cannot create rooms or overwrite saved state", async (t) => {

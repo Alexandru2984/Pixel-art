@@ -27,7 +27,9 @@ export default function Privacy() {
           Public rooms appear in the gallery and can be viewed without an
           account. Private rooms require the owner or an invited member. The
           server operator can access stored artwork and backups. Choose invited
-          editors or lock drawing to control changes.
+          editors or lock drawing to control changes. Layer visibility and locks
+          control drawing. Anyone with room access can inspect or export every
+          layer, including hidden ones.
         </p>
         <p>
           Export any room you can view as PNG or an editable project. Owners can

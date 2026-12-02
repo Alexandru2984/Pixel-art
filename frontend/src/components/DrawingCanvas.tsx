@@ -1,12 +1,20 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import type { PointerEvent } from "react";
 import { Minus, Plus, Scan, MousePointer2 } from "lucide-react";
-import { flood, marks, rectangle, inside, moveSelection } from "../editor";
-import type { Change, Pixel, Point, Rect, Tool } from "../editor";
+import {
+  flood,
+  marks,
+  rectangle,
+  inside,
+  moveSelection,
+  composite,
+} from "../editor";
+import type { Change, Pixel, Point, Rect, Tool, Layer } from "../editor";
 import type { RoomData, Cursor } from "../useRoom";
 import { IconButton } from "./UI";
 type Props = {
   room: RoomData;
+  layer: Layer;
   tool: Tool;
   color: string;
   size: number;
@@ -17,7 +25,7 @@ type Props = {
   canEdit: boolean;
   selection: Rect | null;
   setSelection: (r: Rect | null) => void;
-  commit: (p: Change[]) => Promise<void>;
+  commit: (p: Change[], layerId?: string) => Promise<void>;
   pick: (c: string) => void;
   cursor: (x: number, y: number) => void;
   cursors: Record<string, Cursor>;
@@ -31,6 +39,7 @@ type Gesture = {
   base: Pixel[];
   pixels: Map<number, Pixel>;
   selection: Rect | null;
+  layerId: string;
 };
 export default function DrawingCanvas(p: Props) {
   const stage = useRef<HTMLDivElement>(null),
@@ -66,8 +75,19 @@ export default function DrawingCanvas(p: Props) {
     const ctx = canvas.current?.getContext("2d");
     if (!ctx) return;
     const image = ctx.createImageData(p.room.width, p.room.height);
-    p.room.state.forEach((value, i) => {
-      const c = draft.has(i) ? draft.get(i) : value;
+    const layers = draft.size
+      ? p.room.layers.map((l) =>
+          l.id === p.layer.id
+            ? {
+                ...l,
+                state: l.state.map((c, i) =>
+                  draft.has(i) ? draft.get(i)! : c,
+                ),
+              }
+            : l,
+        )
+      : p.room.layers;
+    composite(layers, p.room.width * p.room.height).forEach((c, i) => {
       if (c) {
         image.data[i * 4] = parseInt(c.slice(1, 3), 16);
         image.data[i * 4 + 1] = parseInt(c.slice(3, 5), 16);
@@ -76,7 +96,7 @@ export default function DrawingCanvas(p: Props) {
       }
     });
     ctx.putImageData(image, 0, 0);
-  }, [p.room.state, p.room.width, p.room.height, draft]);
+  }, [p.room.layers, p.room.width, p.room.height, p.layer.id, draft]);
   function logical(clientX: number, clientY: number, clamp = false) {
     const r = canvas.current!.getBoundingClientRect();
     let x = Math.floor(((clientX - r.left) / r.width) * p.room.width),
@@ -141,9 +161,10 @@ export default function DrawingCanvas(p: Props) {
         last: point,
         client: { x: e.clientX, y: e.clientY },
         pan,
-        base: p.room.state.slice(),
+        base: p.layer.state.slice(),
         pixels: new Map(),
         selection: p.selection,
+        layerId: p.layer.id,
       };
     if (p.tool === "pan" || e.button === 1 || e.altKey) {
       g.type = "pan";
@@ -208,7 +229,7 @@ export default function DrawingCanvas(p: Props) {
       });
       return;
     }
-    if (!p.canEdit) {
+    if (!p.canEdit || g.layerId !== p.layer.id) {
       gesture.current = null;
       setDraft(new Map());
       return;
@@ -244,14 +265,19 @@ export default function DrawingCanvas(p: Props) {
     }
     const g = gesture.current;
     gesture.current = null;
-    if (!g || !p.canEdit || !["draw", "move"].includes(g.type)) {
+    if (
+      !g ||
+      !p.canEdit ||
+      g.layerId !== p.layer.id ||
+      !["draw", "move"].includes(g.type)
+    ) {
       setDraft(new Map());
       return;
     }
     const changes = [...g.pixels]
       .filter(([i, c]) => c !== g.base[i])
       .map(([i, color]) => ({ i, color, expected: g.base[i] }));
-    await p.commit(changes);
+    await p.commit(changes, g.layerId);
     setDraft(new Map());
     if (g.type === "move") p.setSelection(null);
   }
@@ -285,7 +311,7 @@ export default function DrawingCanvas(p: Props) {
       aria-label="Drawing workspace"
     >
       <div className="canvas-coordinate-label">
-        {p.room.width} × {p.room.height} PIXELS
+        {p.room.width} × {p.room.height} · {p.layer.name}
       </div>
       <div
         className="canvas-paper"

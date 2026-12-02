@@ -30,6 +30,7 @@ import {
   PanelsTopLeft,
   ChevronDown,
   X,
+  Layers,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { api, download } from "../api";
@@ -38,6 +39,7 @@ import { PALETTES, parseProject, transform } from "../editor";
 import type { Change, Pixel, Project, Rect, Tool } from "../editor";
 import { useRoom } from "../useRoom";
 import DrawingCanvas from "./DrawingCanvas";
+import LayerPanel from "./LayerPanel";
 import RoomDialog from "./RoomDialog";
 import type { DialogMode } from "./RoomDialog";
 import { Logo, IconButton, ThemeButton, Modal } from "./UI";
@@ -69,18 +71,22 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
     [palette, setPalette] = useState(() => readLocal("palette", "Studio")),
     [recent, setRecent] = useState<string[]>([]),
     [selection, setSelection] = useState<Rect | null>(null),
-    [panel, setPanel] = useState<"colors" | "chat">("colors"),
+    [panel, setPanel] = useState<"colors" | "layers" | "chat">("colors"),
     [mobilePanel, setMobilePanel] = useState(false),
     [dialog, setDialog] = useState<DialogMode | null>(null),
     [exporting, setExporting] = useState(false),
     [exportScale, setExportScale] = useState(4),
+    [exportScope, setExportScope] = useState<"canvas" | "layer">("canvas"),
+    [pendingImport, setPendingImport] = useState<Project | null>(null),
     [chat, setChat] = useState(""),
     [saving, setSaving] = useState(false);
   const file = useRef<HTMLInputElement>(null),
     chatEnd = useRef<HTMLDivElement>(null),
     canvasState = useRef(r);
   canvasState.current = r;
-  const canEdit =
+  const activeLayer =
+    r?.layers.find((l) => l.id === state.activeLayerId) || r?.layers[0];
+  const roomEditable =
     !!r &&
     !state.pending &&
     !state.error &&
@@ -88,6 +94,11 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
       (state.connection === "live" &&
         !!session.user &&
         (r.role === "owner" || (r.role === "editor" && !r.locked))));
+  const canEdit = roomEditable && !!activeLayer?.visible && !activeLayer.locked;
+  const canManage = roomEditable && r?.role === "owner";
+  useEffect(() => {
+    setSelection(null);
+  }, [state.activeLayerId]);
   const signIn =
     "/auth?next=" +
     encodeURIComponent(demo ? "/demo" : location.pathname) +
@@ -100,11 +111,12 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
   function project(): Project {
     const room = canvasState.current!;
     return {
-      format: "pixel-art-v1",
+      format: "pixel-art-v2",
       name: room.name,
       width: room.width,
       height: room.height,
       state: room.state,
+      layers: room.layers,
     };
   }
   function exportProject() {
@@ -121,7 +133,7 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
     canvas.width = r.width * exportScale;
     canvas.height = r.height * exportScale;
     const ctx = canvas.getContext("2d")!;
-    r.state.forEach((c, i) => {
+    (exportScope === "layer" ? activeLayer!.state : r.state).forEach((c, i) => {
       if (c) {
         ctx.fillStyle = c;
         ctx.fillRect(
@@ -138,12 +150,12 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
     });
   }
   async function importFile(selected?: File) {
-    if (!selected || !r || !canEdit) return;
+    if (!selected || !r || (!canEdit && !canManage)) return;
     try {
       let pixels: Pixel[];
       if (selected.name.toLowerCase().endsWith(".json")) {
-        if (selected.size > 700000)
-          throw new Error("Choose a project smaller than 700 KB.");
+        if (selected.size > 1000000)
+          throw new Error("Choose a project smaller than 1 MB.");
         const p = parseProject(JSON.parse(await selected.text()));
         if (demo) {
           state.replaceDemo(p);
@@ -154,8 +166,20 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
           throw new Error(
             "This project has a different canvas size. Import it from the gallery to create its own room.",
           );
+        if (r.role === "owner") {
+          setPendingImport(p);
+          return;
+        }
+        if (p.layers.length > 1)
+          throw new Error(
+            "Only the owner can import all layers. Import a PNG onto your active layer instead.",
+          );
         pixels = p.state;
       } else {
+        if (!canEdit)
+          throw new Error(
+            "Choose a visible, unlocked layer before importing a PNG.",
+          );
         if (selected.size > 2000000)
           throw new Error("Choose a PNG smaller than 2 MB.");
         const bytes = new Uint8Array(await selected.arrayBuffer()),
@@ -192,7 +216,9 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
       }
       await state.commit(
         pixels.flatMap((c, i) =>
-          c !== r.state[i] ? [{ i, color: c, expected: r.state[i] }] : [],
+          c !== activeLayer!.state[i]
+            ? [{ i, color: c, expected: activeLayer!.state[i] }]
+            : [],
         ),
       );
       setSelection(null);
@@ -251,8 +277,8 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
     for (let y = selection.y; y < selection.y + selection.h; y++)
       for (let x = selection.x; x < selection.x + selection.w; x++) {
         const i = y * r.width + x;
-        if (r.state[i] !== color)
-          changes.push({ i, color, expected: r.state[i] });
+        if (activeLayer!.state[i] !== color)
+          changes.push({ i, color, expected: activeLayer!.state[i] });
       }
     return changes;
   }
@@ -515,6 +541,15 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
             </IconButton>
           ))}
           <span className="rail-separator" />
+          <IconButton
+            label="Open layers"
+            onClick={() => {
+              setPanel("layers");
+              setMobilePanel(true);
+            }}
+          >
+            <Layers size={20} />
+          </IconButton>
           <button
             className="current-color"
             style={{ background: color }}
@@ -541,6 +576,26 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
                   <span>{state.error}</span>
                   <button className="text-link" onClick={state.reconnect}>
                     Reconnect
+                  </button>
+                </>
+              ) : roomEditable &&
+                activeLayer &&
+                (!activeLayer.visible || activeLayer.locked) ? (
+                <>
+                  <span>
+                    {activeLayer.locked
+                      ? "This layer is locked"
+                      : "This layer is hidden"}{" "}
+                    · drawing paused
+                  </span>
+                  <button
+                    className="text-link"
+                    onClick={() => {
+                      setPanel("layers");
+                      setMobilePanel(true);
+                    }}
+                  >
+                    Choose a layer
                   </button>
                 </>
               ) : demo ? (
@@ -583,6 +638,7 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
           )}
           <DrawingCanvas
             room={r}
+            layer={activeLayer!}
             tool={tool}
             color={color}
             size={size}
@@ -602,15 +658,24 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
         <aside
           className={"studio-sidebar" + (mobilePanel ? " mobile-open" : "")}
         >
-          <div className="sidebar-tabs">
+          <div className="sidebar-tabs" role="group" aria-label="Studio panels">
             <button
               className={panel === "colors" ? "selected" : ""}
+              aria-pressed={panel === "colors"}
               onClick={() => setPanel("colors")}
             >
               Colors
             </button>
             <button
+              className={panel === "layers" ? "selected" : ""}
+              aria-pressed={panel === "layers"}
+              onClick={() => setPanel("layers")}
+            >
+              Layers
+            </button>
+            <button
               className={panel === "chat" ? "selected" : ""}
+              aria-pressed={panel === "chat"}
               onClick={() => setPanel("chat")}
             >
               <MessageCircle size={15} /> Chat{" "}
@@ -719,7 +784,7 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
                     onChange={(e) => void importFile(e.target.files?.[0])}
                   />
                   <button
-                    disabled={!canEdit}
+                    disabled={!canEdit && !canManage}
                     onClick={() => file.current?.click()}
                   >
                     <Upload size={16} /> Import PNG / project
@@ -763,7 +828,12 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
                             return;
                           }
                           void state.commit(
-                            transform(r.state, r.width, selection, kind),
+                            transform(
+                              activeLayer!.state,
+                              r.width,
+                              selection,
+                              kind,
+                            ),
                           );
                           setSelection(null);
                         }}
@@ -792,6 +862,22 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
                 </button>
               </div>
             </div>
+          ) : panel === "layers" ? (
+            <LayerPanel
+              layers={r.layers}
+              width={r.width}
+              height={r.height}
+              limit={r.layerLimit}
+              activeId={activeLayer!.id}
+              select={(id) => {
+                setSelection(null);
+                state.selectLayer(id);
+              }}
+              action={state.editLayers}
+              canManage={!!canManage}
+              busy={state.pending}
+              demo={demo}
+            />
           ) : (
             <div className="chat-panel">
               <p className="small muted">
@@ -900,8 +986,24 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
           <div className="form-stack">
             <p>Export an image to share, or a project to keep editing later.</p>
             <label>
+              PNG content
+              <select
+                aria-label="PNG content"
+                value={exportScope}
+                onChange={(e) =>
+                  setExportScope(e.target.value as "canvas" | "layer")
+                }
+              >
+                <option value="canvas">Visible canvas</option>
+                <option value="layer">
+                  Active layer · {activeLayer!.name}
+                </option>
+              </select>
+            </label>
+            <label>
               PNG scale
               <select
+                aria-label="PNG scale"
                 value={exportScale}
                 onChange={(e) => setExportScale(Number(e.target.value))}
               >
@@ -920,8 +1022,47 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
             </button>
             <p className="small muted">
               Transparent pixels stay transparent. Projects include artwork and
-              dimensions, with no account or invitation details.
+              every layer, with no account or invitation details.
             </p>
+          </div>
+        </Modal>
+      )}
+      {pendingImport && (
+        <Modal
+          title="Replace this room’s layers?"
+          onClose={() => setPendingImport(null)}
+        >
+          <div className="form-stack">
+            <p>
+              This opens “{pendingImport.name}” for everyone in this room. All
+              imported layers will be preserved.
+            </p>
+            <p className="notice">
+              The current layers will be saved in a checkpoint before
+              replacement.
+            </p>
+            <button
+              className="button primary"
+              disabled={state.pending}
+              onClick={() =>
+                void state
+                  .replaceProject(pendingImport)
+                  .then(() => {
+                    setPendingImport(null);
+                    setSelection(null);
+                  })
+                  .catch((e: Error) => notify(e.message))
+              }
+            >
+              Import all layers
+            </button>
+            <button
+              className="button secondary"
+              disabled={state.pending}
+              onClick={() => setPendingImport(null)}
+            >
+              Keep current project
+            </button>
           </div>
         </Modal>
       )}

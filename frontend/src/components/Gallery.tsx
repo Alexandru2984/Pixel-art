@@ -145,8 +145,8 @@ export default function Gallery() {
   async function importProject(file?: File) {
     if (!file) return;
     try {
-      if (file.size > 700000)
-        throw new Error("Choose a project smaller than 700 KB.");
+      if (file.size > 1000000)
+        throw new Error("Choose a project smaller than 1 MB.");
       const p = parseProject(JSON.parse(await file.text()));
       const r = await api<RoomMeta>("/import", "POST", {
         ...p,

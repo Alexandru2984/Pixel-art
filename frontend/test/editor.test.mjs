@@ -8,6 +8,10 @@ import {
   parseProject,
   transform,
   sampleArt,
+  baseLayer,
+  changeLayers,
+  composite,
+  layerLimit,
 } from "../src/editor.ts";
 test("continuous lines cover each step in every octant", () => {
   for (const end of [
@@ -23,6 +27,136 @@ test("continuous lines cover each step in every octant", () => {
       A.ok(Math.abs(points[i].y - points[i - 1].y) <= 1);
     }
   }
+});
+
+test("layer composition reveals lower pixels when an upper layer is erased or hidden", () => {
+  const bottom = baseLayer(Array(256).fill(null));
+  bottom.state[0] = "#ff0000";
+  const top = {
+    ...baseLayer(Array(256).fill(null)),
+    id: "11111111-1111-4111-8111-111111111111",
+    name: "Top",
+  };
+  top.state[0] = "#0000ff";
+  A.equal(composite([bottom, top], 256)[0], "#0000ff");
+  A.equal(composite([bottom, { ...top, visible: false }], 256)[0], "#ff0000");
+  top.state[0] = null;
+  A.equal(composite([bottom, top], 256)[0], "#ff0000");
+  A.equal(
+    composite(
+      [
+        { ...bottom, visible: false },
+        { ...top, visible: false },
+      ],
+      256,
+    )[0],
+    null,
+  );
+});
+
+test("layer duplication is independent, ordering is stable and capacity is bounded", () => {
+  const source = baseLayer(Array(256).fill(null));
+  source.state[0] = "#ff0000";
+  const original = JSON.stringify(source);
+  const copied = changeLayers(
+    [source],
+    { action: "duplicate", layerId: "base" },
+    16,
+    16,
+  );
+  copied.layers[1].state[0] = "#0000ff";
+  A.equal(JSON.stringify(source), original);
+  A.equal(copied.layers[0].state[0], "#ff0000");
+  const moved = changeLayers(
+    copied.layers,
+    { action: "move", layerId: copied.focusLayerId, direction: -1 },
+    16,
+    16,
+  );
+  A.equal(composite(moved.layers, 256)[0], "#ff0000");
+  A.equal(layerLimit(128, 128), 4);
+  A.equal(layerLimit(64, 64), 8);
+  A.throws(() =>
+    changeLayers([source], { action: "delete", layerId: "base" }, 16, 16),
+  );
+  A.throws(() =>
+    changeLayers(
+      [source],
+      { action: "rename", layerId: "base", name: "bad\nname" },
+      16,
+      16,
+    ),
+  );
+});
+
+test("v1 and v2 projects normalize safely and preserve hidden layers without histories", () => {
+  const state = Array(256).fill(null);
+  state[0] = "#ff0000";
+  const first = parseProject({
+    format: "pixel-art-v1",
+    name: "Old art",
+    width: 16,
+    height: 16,
+    state,
+  });
+  A.equal(first.format, "pixel-art-v2");
+  A.equal(first.layers[0].id, "base");
+  const hidden = {
+    ...baseLayer(Array(256).fill("#00ff00")),
+    id: "11111111-1111-4111-8111-111111111111",
+    visible: false,
+    locked: true,
+  };
+  const file = { ...first, layers: [...first.layers, hidden] };
+  A.deepEqual(parseProject(JSON.parse(JSON.stringify(file))), file);
+  for (const layers of [
+    [],
+    [first.layers[0], first.layers[0]],
+    [{ ...hidden, id: "__proto__" }],
+    [{ ...hidden, locked: "false" }],
+  ])
+    A.throws(() => parseProject({ ...file, layers }));
+  A.throws(() => parseProject({ ...file, state: Array(256).fill(null) }));
+  A.equal(
+    "versions" in
+      parseProject({
+        ...first,
+        layers: [{ ...first.layers[0], versions: [999] }],
+      }).layers[0],
+    false,
+  );
+});
+
+test("the largest permitted layer project fits the file and request budget", () => {
+  const layers = Array.from({ length: 8 }, (_, i) => ({
+    id:
+      i === 0
+        ? "base"
+        : `11111111-1111-4111-8111-${String(i).padStart(12, "0")}`,
+    name: "Layer " + i,
+    visible: true,
+    locked: false,
+    state: Array(128 * 64).fill("#abcdef"),
+  }));
+  const project = {
+    format: "pixel-art-v2",
+    name: "Large",
+    width: 128,
+    height: 64,
+    state: composite(layers, 128 * 64),
+    layers,
+  };
+  A.equal(parseProject(project).layers.length, 8);
+  A.ok(Buffer.byteLength(JSON.stringify(project)) < 1000000);
+  A.throws(() =>
+    parseProject({
+      ...project,
+      layers: [
+        ...layers,
+        { ...layers[0], id: "22222222-2222-4222-8222-222222222222" },
+      ],
+    }),
+  );
 });
 test("brush, shapes and mirrors stay inside the canvas without duplicates", () => {
   for (const tool of ["pencil", "rectangle", "ellipse"])

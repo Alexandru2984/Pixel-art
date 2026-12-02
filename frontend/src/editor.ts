@@ -12,13 +12,117 @@ export type Tool =
   | "select"
   | "pan";
 export type Change = { i: number; color: Pixel; expected?: Pixel };
+export type Layer = {
+  id: string;
+  name: string;
+  visible: boolean;
+  locked: boolean;
+  state: Pixel[];
+};
+export type LayerAction = {
+  action:
+    "add" | "duplicate" | "rename" | "visibility" | "lock" | "move" | "delete";
+  layerId?: string;
+  name?: string;
+  visible?: boolean;
+  locked?: boolean;
+  direction?: 1 | -1;
+};
 export type Project = {
-  format: "pixel-art-v1";
+  format: "pixel-art-v1" | "pixel-art-v2";
   name: string;
   width: number;
   height: number;
   state: Pixel[];
+  layers?: Layer[];
 };
+export type LayerProject = Project & {
+  format: "pixel-art-v2";
+  layers: Layer[];
+};
+const validLayerName = (name: unknown): name is string =>
+  typeof name === "string" &&
+  !!name.trim() &&
+  name.trim().length <= 32 &&
+  !Array.from(name).some(
+    (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127,
+  );
+export const layerLimit = (width: number, height: number) =>
+  Math.min(8, Math.floor(65536 / (width * height)));
+export function composite(layers: Layer[], length: number): Pixel[] {
+  const state: Pixel[] = Array(length).fill(null);
+  for (const layer of layers)
+    if (layer.visible)
+      for (let i = 0; i < length; i++)
+        if (layer.state[i] !== null) state[i] = layer.state[i];
+  return state;
+}
+export function baseLayer(state: Pixel[]): Layer {
+  return {
+    id: "base",
+    name: "Background",
+    visible: true,
+    locked: false,
+    state: state.slice(),
+  };
+}
+export function changeLayers(
+  layers: Layer[],
+  change: LayerAction,
+  width: number,
+  height: number,
+): { layers: Layer[]; focusLayerId: string } {
+  const next = layers.map((l) => ({ ...l, state: l.state.slice() }));
+  const index = next.findIndex((l) => l.id === change.layerId);
+  let focusLayerId = change.layerId || next.at(-1)!.id;
+  if (change.action === "add" || change.action === "duplicate") {
+    if (next.length >= layerLimit(width, height))
+      throw new Error("This canvas has reached its layer limit.");
+    if (change.action === "duplicate" && index < 0)
+      throw new Error("Layer no longer exists.");
+    const source = index >= 0 ? next[index] : null;
+    const layer: Layer = {
+      id: crypto.randomUUID(),
+      name:
+        change.action === "duplicate"
+          ? source!.name.slice(0, 25) + " copy"
+          : "Layer " + (next.length + 1),
+      visible: true,
+      locked: false,
+      state:
+        change.action === "duplicate"
+          ? source!.state.slice()
+          : Array(width * height).fill(null),
+    };
+    next.splice(index >= 0 ? index + 1 : next.length, 0, layer);
+    focusLayerId = layer.id;
+  } else {
+    if (index < 0) throw new Error("Layer no longer exists.");
+    if (change.action === "rename") {
+      const name = change.name?.trim();
+      if (!validLayerName(name))
+        throw new Error("Use 1–32 characters for a layer name.");
+      next[index].name = name;
+    } else if (change.action === "visibility")
+      next[index].visible = !!change.visible;
+    else if (change.action === "lock") next[index].locked = !!change.locked;
+    else if (change.action === "move") {
+      const destination = index + (change.direction || 0);
+      if (
+        destination < 0 ||
+        destination >= next.length ||
+        destination === index
+      )
+        throw new Error("Layer is already at the edge.");
+      [next[index], next[destination]] = [next[destination], next[index]];
+    } else if (change.action === "delete") {
+      if (next.length === 1) throw new Error("Keep at least one layer.");
+      next.splice(index, 1);
+      focusLayerId = next[Math.min(index, next.length - 1)].id;
+    }
+  }
+  return { layers: next, focusLayerId };
+}
 export const PALETTES: Record<string, string[]> = {
   Studio: [
     "#202333",
@@ -263,12 +367,12 @@ export function transform(
     color !== state[i] ? [{ i, color, expected: state[i] }] : [],
   );
 }
-export function parseProject(data: unknown): Project {
+export function parseProject(data: unknown): LayerProject {
   if (!data || typeof data !== "object")
     throw new Error("Choose a Pixel Art project file.");
   const p = data as Partial<Project>;
   if (
-    p.format !== "pixel-art-v1" ||
+    !["pixel-art-v1", "pixel-art-v2"].includes(p.format || "") ||
     !Number.isInteger(p.width) ||
     !Number.isInteger(p.height) ||
     p.width! < 16 ||
@@ -283,12 +387,56 @@ export function parseProject(data: unknown): Project {
     )
   )
     throw new Error("Project dimensions or pixel data are invalid.");
+  const normalize = (value: unknown): Pixel[] => {
+    if (!Array.isArray(value) || value.length !== p.width! * p.height!)
+      throw new Error("Layer pixel data is invalid.");
+    return Array.from(value, (c: unknown) => {
+      if (c === null) return null;
+      if (typeof c !== "string" || !/^#[0-9a-f]{6}$/i.test(c))
+        throw new Error("Layer color is invalid.");
+      return c.toLowerCase();
+    });
+  };
+  const flat = normalize(p.state),
+    seen = new Set<string>();
+  let layers = [baseLayer(flat)];
+  if (p.format === "pixel-art-v2") {
+    if (
+      !Array.isArray(p.layers) ||
+      !p.layers.length ||
+      p.layers.length > layerLimit(p.width!, p.height!)
+    )
+      throw new Error("Project layer count is invalid.");
+    layers = p.layers.map((l) => {
+      if (
+        !l ||
+        typeof l.id !== "string" ||
+        (l.id !== "base" && !/^[a-f0-9-]{36}$/.test(l.id)) ||
+        seen.has(l.id) ||
+        !validLayerName(l.name) ||
+        typeof l.visible !== "boolean" ||
+        typeof l.locked !== "boolean"
+      )
+        throw new Error("Project layer settings are invalid.");
+      seen.add(l.id);
+      return {
+        id: l.id,
+        name: l.name.trim(),
+        visible: l.visible,
+        locked: l.locked,
+        state: normalize(l.state),
+      };
+    });
+    if (composite(layers, flat.length).some((c, i) => c !== flat[i]))
+      throw new Error("Project image does not match its layers.");
+  }
   return {
-    format: "pixel-art-v1",
+    format: "pixel-art-v2",
     name: typeof p.name === "string" ? p.name.slice(0, 60) : "Imported artwork",
     width: p.width!,
     height: p.height!,
-    state: p.state.map((c) => c?.toLowerCase() || null),
+    state: flat,
+    layers,
   };
 }
 export function sampleArt(width = 32, height = 32, variant = 0): Pixel[] {
