@@ -138,8 +138,23 @@ The final proxy template and deployment guard handling are tracked in `ops/`.
   and startup. Native reopen after a root verification was rehearsed successfully;
   a separate regression rejects symbolic links without changing their targets.
 - Real local rclone encryption tests now recover schema 3, both frame durations
-  and hidden layer pixels. Production rollout/recovery evidence is recorded below
-  after the live checks. See [ANIMATION.md](ANIMATION.md) for the public contract.
+  and hidden layer pixels. See [ANIMATION.md](ANIMATION.md) for the public contract.
+- Production application release `c1fdd7654e7006be258df659f768687469bbb119`
+  reports 2.2.0. SQLite is schema 3 with integrity `ok`, zero FK errors and the
+  preserved 1 account / 2 rooms. The private service is active with no automatic
+  restarts; directory/database/socket modes remain 0700/0600/0660.
+- Real-domain Chromium checks passed for an anonymous read-only room, two-frame
+  local drawing, isolated frame pixels, onion skin, manual preview, editable export,
+  sheet timing map and 320px frame settings. There was no mobile overflow and
+  zero console/application errors. Desktop/mobile screenshots were visually
+  reviewed. No production account login or persisted drawing was used.
+- The hardened Google Drive worker completed cryptcheck, fresh download/SHA-256
+  comparison, integrity/FK validation and disposable session/invitation revocation
+  for the schema-3 snapshot `20261202T132815.927843Z.sqlite`. Six recovery points
+  were retained. Readiness and offsite freshness checks returned success.
+- Both full dependency audits report zero known vulnerabilities. Application and
+  operating stages are committed using the repository owner's existing identity,
+  with no assistant/coauthor attribution. Source is pushed after live verification.
 
 ## Remaining limits
 
