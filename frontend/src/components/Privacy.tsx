@@ -40,11 +40,19 @@ export default function Privacy() {
       <section>
         <h2>Local drafts and chat</h2>
         <p>
-          The demo draft, favorites, palette choice and theme stay in your
-          browser. Clearing browser storage removes them. Export your demo
-          project to keep a separate copy. Live chat is held in memory, up to 50
-          messages per room, and disappears when everyone leaves or the service
-          restarts.
+          The demo draft, device projects, template favorites, room favorites,
+          palette choice and theme stay in your browser. Device projects include
+          every frame and layer, including hidden layers, and are available to
+          anyone using this browser profile. Opening a template keeps the prior
+          local canvas as a device copy first. Up to eight copies and 3 MB are
+          supported; storage errors keep existing data. Clearing browser storage
+          removes these copies. Export your project to keep a separate file.
+          Local device copies are separate from server rooms and their backups.{" "}
+          <Link className="text-link" to="/projects">
+            Manage device projects
+          </Link>
+          . Live chat is held in memory, up to 50 messages per room, and
+          disappears when everyone leaves or the service restarts.
         </p>
         <button
           className="button secondary"

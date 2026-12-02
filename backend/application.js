@@ -1,4 +1,5 @@
 "use strict";
+const { metadata, renderPage } = require("./pages");
 const express = require("express");
 const http = require("node:http");
 const path = require("node:path");
@@ -140,7 +141,12 @@ function createApplication(options = {}) {
         "Cache-Control": "no-store",
         "X-Robots-Tag": "noindex, nofollow",
       });
-    if (req.path.startsWith("/room/") || req.path === "/auth")
+    if (
+      req.path.startsWith("/room/") ||
+      req.path === "/auth" ||
+      req.path === "/projects" ||
+      req.path.startsWith("/projects/")
+    )
       res.set("X-Robots-Tag", "noindex, nofollow");
     next();
   });
@@ -684,24 +690,9 @@ function createApplication(options = {}) {
     res.set("Cache-Control", "no-cache");
     const index = path.join(frontend, "index.html");
     if (existsSync(index)) {
-      const publicPath =
-        req.path === "/demo"
-          ? "/demo"
-          : req.path === "/privacy"
-            ? "/privacy"
-            : "/";
-      const title =
-        publicPath === "/demo"
-          ? "Create pixel art · Pixel Art Studio"
-          : publicPath === "/privacy"
-            ? "Privacy and your artwork · Pixel Art Studio"
-            : "Pixel Art Studio — Small pixels. Big possibilities.";
-      const html = readFileSync(index, "utf8")
-        .replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`)
-        .replace(
-          'rel="canonical" href="https://pixelart.micutu.com/"',
-          `rel="canonical" href="https://pixelart.micutu.com${publicPath}"`,
-        );
+      const m = metadata(req.path);
+      if (m.robots === "noindex, nofollow") res.set("X-Robots-Tag", m.robots);
+      const html = renderPage(readFileSync(index, "utf8"), req.path);
       res.type("html").send(html);
     } else res.status(503).send("Pixel Art Studio is preparing an update.");
   });

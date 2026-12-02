@@ -31,6 +31,8 @@ import {
   ChevronDown,
   X,
   Layers,
+  FolderOpen,
+  Sparkles,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { api, download } from "../api";
@@ -45,6 +47,7 @@ import {
 } from "../editor";
 import type { Change, Pixel, Project, Rect, Tool } from "../editor";
 import { useRoom } from "../useRoom";
+import { readLibrary, saveDeviceProject } from "../deviceProjects";
 import DrawingCanvas from "./DrawingCanvas";
 import LayerPanel from "./LayerPanel";
 import AnimationTimeline from "./AnimationTimeline";
@@ -225,7 +228,7 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
           throw new Error("Choose a project smaller than 1 MB.");
         const p = parseProject(JSON.parse(await selected.text()));
         if (demo) {
-          state.replaceDemo(p);
+          await state.replaceDemo(p);
           notify("Project opened locally.");
           return;
         }
@@ -334,6 +337,20 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
       });
       navigate("/room/" + result.id);
       notify("Saved as a private room. Invite friends when you are ready.");
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+  async function saveOnDevice() {
+    if (!r || saving || state.pending) return;
+    setSaving(true);
+    try {
+      const library = readLibrary();
+      if (library.error) throw new Error(library.error);
+      await saveDeviceProject(project(), library.raw);
+      notify("A full copy is saved in device projects.");
     } catch (e) {
       notify((e as Error).message);
     } finally {
@@ -892,6 +909,21 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
               <div className="panel-section">
                 <span className="eyebrow">CANVAS TOOLS</span>
                 <div className="canvas-actions">
+                  <button
+                    disabled={saving || state.pending}
+                    onClick={() => void saveOnDevice()}
+                  >
+                    <Save size={16} />
+                    Save on this device
+                  </button>
+                  <button onClick={() => navigate("/projects")}>
+                    <FolderOpen size={16} />
+                    Device projects
+                  </button>
+                  <button onClick={() => navigate("/templates")}>
+                    <Sparkles size={16} />
+                    Browse templates
+                  </button>
                   <input
                     ref={file}
                     type="file"

@@ -3,4 +3,5 @@ Allow: /
 Disallow: /api/
 Disallow: /room/
 Disallow: /auth
+Disallow: /projects
 Sitemap: https://pixelart.micutu.com/sitemap.xml

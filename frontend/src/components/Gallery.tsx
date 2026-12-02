@@ -231,6 +231,20 @@ export default function Gallery() {
           </div>
         </Link>
       </section>
+      <section className="template-callout">
+        <div>
+          <span className="eyebrow">A LITTLE HELP GETTING STARTED</span>
+          <h2>Borrow a spark. Make it yours.</h2>
+          <p>
+            Editable worlds, sprites, patterns and animations. Pick a palette
+            and follow today’s creative prompt.
+          </p>
+        </div>
+        <Link className="button primary" to="/templates">
+          <Sparkles size={17} />
+          Browse templates
+        </Link>
+      </section>
       <section className="gallery-section" id="gallery">
         <div className="section-heading">
           <div>

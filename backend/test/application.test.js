@@ -2,7 +2,7 @@
 const { test } = require("node:test");
 const A = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
-const { mkdtempSync, rmSync, writeFileSync } = require("node:fs");
+const { mkdtempSync, rmSync, writeFileSync, readFileSync } = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
@@ -11,6 +11,33 @@ const { createApplication } = require("../application");
 const { openDatabase } = require("../storage");
 const S = require("../security");
 const origin = "http://pixel.test";
+test("device and unknown pages are noindex while template metadata is public and parameter-free", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pixel-metadata-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(
+    path.join(dir, "index.html"),
+    readFileSync(path.join(__dirname, "../../frontend/index.html")),
+  );
+  const f = await fixture(t, ":memory:", { frontend: dir });
+  const publicPage = await f.request(
+    "/templates?template=%3Cscript%3E&palette=private-token",
+  );
+  A.equal(publicPage.status, 200);
+  A.equal(publicPage.headers.get("x-robots-tag"), null);
+  A.ok(publicPage.body.includes("Editable pixel art templates"));
+  A.ok(!publicPage.body.includes("private-token"));
+  for (const route of [
+    "/projects",
+    "/projects/",
+    "/room/1",
+    "/auth",
+    "/unknown",
+  ]) {
+    const r = await f.request(route);
+    A.equal(r.headers.get("x-robots-tag"), "noindex, nofollow");
+    A.ok(r.body.includes('name="robots" content="noindex, nofollow"'));
+  }
+});
 async function fixture(t, database = ":memory:", options = {}) {
   const instance = createApplication({
     database,

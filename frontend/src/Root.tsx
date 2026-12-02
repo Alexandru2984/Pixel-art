@@ -16,6 +16,9 @@ import Gallery from "./components/Gallery";
 import Privacy from "./components/Privacy";
 import SignIn from "./components/SignIn";
 import Studio from "./components/Studio";
+import Templates from "./components/Templates";
+import DeviceProjects from "./components/DeviceProjects";
+import { applyPageMetadata } from "./pageMetadata";
 import "./studio.css";
 export default function Root() {
   const [session, setSession] = useState<Session>({ user: null, csrf: null }),
@@ -64,11 +67,7 @@ export default function Root() {
     return () => clearTimeout(timer);
   }, [toasts]);
   useEffect(() => {
-    document.title = studio
-      ? "Canvas · Pixel Art Studio"
-      : location.pathname === "/auth"
-        ? "Your studio · Pixel Art Studio"
-        : "Pixel Art Studio — Small pixels. Big possibilities.";
+    applyPageMetadata(location.pathname);
     if (!studio) window.scrollTo(0, 0);
   }, [location.pathname, studio]);
   async function logout(all = false) {
@@ -138,6 +137,26 @@ export default function Root() {
               <Link className="nav-link" to="/demo">
                 Create
               </Link>
+              <Link
+                className={
+                  location.pathname === "/templates"
+                    ? "nav-link current"
+                    : "nav-link"
+                }
+                to="/templates"
+              >
+                Templates
+              </Link>
+              <Link
+                className={
+                  location.pathname === "/projects"
+                    ? "nav-link current"
+                    : "nav-link"
+                }
+                to="/projects"
+              >
+                Device projects
+              </Link>
             </nav>
             <div className="header-actions">
               <ThemeButton />
@@ -175,6 +194,8 @@ export default function Root() {
           <Routes>
             <Route path="/" element={<Gallery />} />
             <Route path="/privacy" element={<Privacy />} />
+            <Route path="/templates" element={<Templates />} />
+            <Route path="/projects" element={<DeviceProjects />} />
             <Route path="/auth" element={<SignIn />} />
             <Route path="/demo" element={<Studio demo key="demo" />} />
             <Route
@@ -200,6 +221,12 @@ export default function Root() {
         <footer className="site-footer">
           <Logo />
           <p>A small canvas for big ideas.</p>
+          <Link className="nav-link" to="/templates">
+            Templates
+          </Link>
+          <Link className="nav-link" to="/projects">
+            Device projects
+          </Link>
           <Link className="nav-link" to="/privacy">
             Privacy
           </Link>

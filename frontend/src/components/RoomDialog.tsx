@@ -24,7 +24,7 @@ export default function RoomDialog({
   setMode: (mode: DialogMode) => void;
   onClose: () => void;
   demo: boolean;
-  replaceDemo: (p: Project) => void;
+  replaceDemo: (p: Project) => Promise<void>;
 }) {
   const { notify } = useApp(),
     navigate = useNavigate(),
@@ -67,7 +67,7 @@ export default function RoomDialog({
     await action(async () => {
       if (demo) {
         const width = Number(f.get("size"));
-        replaceDemo({
+        await replaceDemo({
           format: "pixel-art-v1",
           name: String(f.get("name")),
           width,
@@ -139,7 +139,8 @@ export default function RoomDialog({
             <>
               <p className="notice">
                 Starting a new canvas replaces the local draft. Export your
-                current project first if you want to keep it.
+                current project to keep a file. A device copy is kept before
+                replacement.
               </p>
               <div className="form-row">
                 <label>

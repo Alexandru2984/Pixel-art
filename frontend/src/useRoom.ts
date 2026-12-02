@@ -23,7 +23,8 @@ import {
   frameCells,
   projectFile,
 } from "./editor";
-import { readLocal, writeLocal, useApp } from "./state";
+import { readLocal, useApp } from "./state";
+import { openDeviceProject, persistLocalDraft } from "./deviceProjects";
 import type { RoomMeta } from "./components/Gallery";
 export type RoomData = RoomMeta & {
   state: Pixel[];
@@ -160,6 +161,8 @@ export function useRoom(roomId: number, isDemo: boolean) {
     selected = useRef(activeLayerId),
     selectedFrame = useRef(activeFrameId),
     rememberedLayers = useRef(new Map<string, string>()),
+    draftSource = useRef(readLocal("draft", "") || null),
+    draftWarning = useRef(false),
     routeId = useRef(isDemo ? 0 : roomId),
     lastCursor = useRef(0);
   routeId.current = isDemo ? 0 : roomId;
@@ -410,9 +413,21 @@ export function useRoom(roomId: number, isDemo: boolean) {
   }, [roomId, isDemo, session.csrf, userId]);
   useEffect(() => {
     if (isDemo && room) {
-      setLocalSaved(writeLocal("draft", JSON.stringify(projectFile(room))));
+      try {
+        draftSource.current = persistLocalDraft(
+          projectFile(room),
+          draftSource.current,
+        );
+        setLocalSaved(true);
+      } catch (e) {
+        setLocalSaved(false);
+        if (!draftWarning.current) {
+          draftWarning.current = true;
+          notify((e as Error).message);
+        }
+      }
     }
-  }, [isDemo, room]);
+  }, [isDemo, room, notify]);
   async function send(event: string, packet: unknown): Promise<Result> {
     const s = socket.current;
     if (!s?.connected) throw new Error("Reconnect before editing.");
@@ -601,25 +616,34 @@ export function useRoom(roomId: number, isDemo: boolean) {
   async function chat(message: string) {
     await send("chat", { text: message });
   }
-  function replaceDemo(project: Project) {
-    if (!isDemo) return;
-    const r = current.current!;
-    const normalized = parseProject(project);
-    update(
-      withFrames(
-        {
-          ...r,
-          ...normalized,
-          revision: r.revision + 1,
-          layersRevision: r.layersRevision + 1,
-          historyEpoch: r.historyEpoch + 1,
-          layerLimit: layerLimit(normalized.width, normalized.height),
-        },
-        normalized.frames,
-      ),
-    );
-    setUndo([]);
-    setRedo([]);
+  async function replaceDemo(project: Project) {
+    if (!isDemo || busy.current) return;
+    busy.current = true;
+    setPending(true);
+    try {
+      const r = current.current!;
+      const normalized = parseProject(project);
+      await openDeviceProject(projectFile(normalized), draftSource.current);
+      draftSource.current = JSON.stringify(projectFile(normalized));
+      update(
+        withFrames(
+          {
+            ...r,
+            ...normalized,
+            revision: r.revision + 1,
+            layersRevision: r.layersRevision + 1,
+            historyEpoch: r.historyEpoch + 1,
+            layerLimit: layerLimit(normalized.width, normalized.height),
+          },
+          normalized.frames,
+        ),
+      );
+      setUndo([]);
+      setRedo([]);
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
   }
   async function editLayers(action: LayerAction) {
     const r = current.current;
@@ -675,7 +699,7 @@ export function useRoom(roomId: number, isDemo: boolean) {
     const r = current.current;
     if (!r || busy.current) return;
     if (isDemo) {
-      replaceDemo(project);
+      await replaceDemo(project);
       return;
     }
     busy.current = true;
