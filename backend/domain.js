@@ -10,6 +10,7 @@ const {
   hash,
 } = require("./security");
 const L = require("./layers");
+const A = require("./animation");
 function createDomain(store, maxRooms = 500) {
   function roomFor(roomId, user) {
     const r = store.get("SELECT * FROM rooms WHERE id=?", id(roomId));
@@ -61,20 +62,27 @@ function createDomain(store, maxRooms = 500) {
           ?.username ||
         "Unknown",
       role: r.role,
+      frameCount: r.frames_count ?? 1,
     };
   }
   function state(r) {
-    const layers = L.read(r);
+    const frames = A.read(r),
+      layers = frames[0].layers;
     return {
       ...meta(r),
       state: L.composite(layers, r.width * r.height),
       layers: L.publicLayers(layers),
       layersRevision: r.layers_revision,
       historyEpoch: r.history_epoch,
-      layerLimit: L.layerLimit(r.width, r.height),
+      layerLimit: A.layerLimit(frames, frames[0], r.width, r.height),
+      frames: A.wire(frames),
+      frameLimit: Math.min(
+        A.MAX_FRAMES,
+        Math.floor(L.MAX_LAYER_PIXELS / (r.width * r.height)),
+      ),
     };
   }
-  function create(user, input, initial, initialLayers) {
+  function create(user, input, initial, initialLayers, initialFrames) {
     object(input);
     const name = text(input.name, 60, 1),
       description = text(input.description ?? "", 240);
@@ -89,9 +97,13 @@ function createDomain(store, maxRooms = 500) {
     const pixels = initial ?? Array(width * height).fill(null);
     assert(Array.isArray(pixels) && pixels.length === width * height);
     pixels.forEach(color);
-    const layers = initialLayers
+    let layers = initialLayers
       ? L.validate(L.publicLayers(initialLayers), width, height)
       : null;
+    const frames = initialFrames
+      ? A.validate(A.publicFrames(initialFrames), width, height)
+      : null;
+    if (frames) layers = frames[0].layers;
     assert(
       !layers ||
         L.composite(layers, width * height).every((c, i) => c === pixels[i]),
@@ -110,7 +122,7 @@ function createDomain(store, maxRooms = 500) {
         409,
       );
       const result = store.run(
-        "INSERT INTO rooms(name,description,owner_id,width,height,state_json,visibility,collaboration,updated_at,layers_json) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO rooms(name,description,owner_id,width,height,state_json,visibility,collaboration,updated_at,layers_json,animation_json,frames_count) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
         name,
         description,
         user.id,
@@ -121,6 +133,8 @@ function createDomain(store, maxRooms = 500) {
         collaboration,
         new Date().toISOString(),
         layers ? JSON.stringify(layers) : null,
+        frames ? JSON.stringify(frames) : null,
+        frames?.length || 1,
       );
       return meta(roomFor(Number(result.lastInsertRowid), user));
     });
@@ -130,7 +144,7 @@ function createDomain(store, maxRooms = 500) {
     const opId = operationId(packet.operationId);
     return store.transaction(() => {
       const repeated = store.get(
-        "SELECT room_id,user_id,revision,layer_id FROM operations WHERE id=?",
+        "SELECT room_id,user_id,revision,layer_id,frame_id FROM operations WHERE id=?",
         opId,
       );
       if (repeated) {
@@ -145,15 +159,18 @@ function createDomain(store, maxRooms = 500) {
           revision: repeated.revision,
           pixels: [],
           layerId: repeated.layer_id,
+          frameId: repeated.frame_id,
           changed: 0,
           skipped: 0,
         };
       }
       room = roomFor(room.id, user);
       editable(room);
-      const layers = L.read(room),
+      const frames = A.read(room),
         changes = [],
         seen = new Set();
+      let frame = A.selected(frames, packet.frameId),
+        layers = frame.layers;
       assert(
         packet.layerId !== undefined ||
           (layers.length === 1 && layers[0].id === "base"),
@@ -180,6 +197,13 @@ function createDomain(store, maxRooms = 500) {
           409,
         );
         selectedId = previous.layer_id;
+        assert(
+          packet.frameId === undefined || packet.frameId === previous.frame_id,
+          "History belongs to another frame",
+          409,
+        );
+        frame = A.selected(frames, previous.frame_id);
+        layers = frame.layers;
         const previousLayer = layers.find((l) => l.id === selectedId);
         assert(previousLayer, "That layer no longer exists.", 409);
         candidates = JSON.parse(previous.changes_json)
@@ -219,17 +243,9 @@ function createDomain(store, maxRooms = 500) {
         state[p.i] = p.after;
         versions[p.i] = revision;
       }
+      persistFrames(room, frames);
       store.run(
-        "UPDATE rooms SET state_json=?,versions_json=?,layers_json=?,revision=?,updated_at=? WHERE id=?",
-        JSON.stringify(L.composite(layers, state.length)),
-        JSON.stringify(layers.find((l) => l.id === "base")?.versions || []),
-        JSON.stringify(layers),
-        revision,
-        new Date().toISOString(),
-        room.id,
-      );
-      store.run(
-        "INSERT INTO operations(id,room_id,user_id,revision,changes_json,created_at,layer_id) VALUES(?,?,?,?,?,?,?)",
+        "INSERT INTO operations(id,room_id,user_id,revision,changes_json,created_at,layer_id,frame_id) VALUES(?,?,?,?,?,?,?,?)",
         opId,
         room.id,
         user.id,
@@ -237,6 +253,7 @@ function createDomain(store, maxRooms = 500) {
         JSON.stringify(changes),
         Date.now(),
         layer.id,
+        frame.id,
       );
       store.run(
         "DELETE FROM operations WHERE room_id=? AND revision<=?",
@@ -256,17 +273,20 @@ function createDomain(store, maxRooms = 500) {
         skipped: candidates.length - changes.length,
         userId: user.id,
         layerId: layer.id,
+        frameId: frame.id,
       };
     });
   }
   function saveSnapshot(room, name) {
-    const layers = L.read(room);
+    const frames = A.read(room),
+      layers = frames[0].layers;
     const result = store.run(
-      "INSERT INTO snapshots(room_id,name,state_json,layers_json) VALUES(?,?,?,?)",
+      "INSERT INTO snapshots(room_id,name,state_json,layers_json,animation_json) VALUES(?,?,?,?,?)",
       room.id,
       text(name, 60, 1),
       JSON.stringify(L.composite(layers, room.width * room.height)),
-      JSON.stringify(L.publicLayers(layers)),
+      null,
+      JSON.stringify(A.publicFrames(frames)),
     );
     store.run(
       "DELETE FROM snapshots WHERE room_id=? AND id NOT IN (SELECT id FROM snapshots WHERE room_id=? ORDER BY id DESC LIMIT 8)",
@@ -282,18 +302,24 @@ function createDomain(store, maxRooms = 500) {
       return saveSnapshot(room, name);
     });
   }
-  function persistStructure(room, layers, reset = false) {
+  function persistFrames(room, frames, structure = false, reset = false) {
     const revision = room.revision + 1;
+    A.validate(frames, room.width, room.height, true);
     if (reset) {
-      for (const layer of layers) layer.versions.fill(revision);
+      for (const frame of frames)
+        for (const layer of frame.layers) layer.versions.fill(revision);
       store.run("DELETE FROM operations WHERE room_id=?", room.id);
     }
+    const layers = frames[0].layers;
     store.run(
-      "UPDATE rooms SET layers_json=?,state_json=?,versions_json=?,revision=?,layers_revision=layers_revision+1,history_epoch=history_epoch+?,updated_at=? WHERE id=?",
+      "UPDATE rooms SET animation_json=?,frames_count=?,layers_json=?,state_json=?,versions_json=?,revision=?,layers_revision=layers_revision+?,history_epoch=history_epoch+?,updated_at=? WHERE id=?",
+      JSON.stringify(frames),
+      frames.length,
       JSON.stringify(layers),
       JSON.stringify(L.composite(layers, room.width * room.height)),
       JSON.stringify(layers.find((l) => l.id === "base")?.versions || []),
       revision,
+      Number(structure),
       Number(reset),
       new Date().toISOString(),
       room.id,
@@ -312,6 +338,7 @@ function createDomain(store, maxRooms = 500) {
           packet.locked,
           packet.direction,
           packet.expectedRevision,
+          ...(packet.frameId === undefined ? [] : [packet.frameId]),
         ]),
       );
     return store.transaction(() => {
@@ -341,18 +368,22 @@ function createDomain(store, maxRooms = 500) {
         "Layers changed in another window. Review the latest version and try again.",
         409,
       );
-      const result = L.change(L.read(room), packet, room.width, room.height);
+      const frames = A.read(room),
+        frame = A.selected(frames, packet.frameId);
+      const result = L.change(frame.layers, packet, room.width, room.height);
+      frame.layers = result.layers;
       if (packet.action === "delete") {
         saveSnapshot(room, "Before deleting a layer");
         store.run(
-          "DELETE FROM operations WHERE room_id=? AND layer_id=?",
+          "DELETE FROM operations WHERE room_id=? AND layer_id=? AND frame_id=?",
           room.id,
           packet.layerId,
+          frame.id,
         );
       }
-      const revision = persistStructure(room, result.layers);
+      const revision = persistFrames(room, frames, true);
       store.run(
-        "INSERT INTO layer_actions VALUES(?,?,?,?,?,?,?)",
+        "INSERT INTO layer_actions(id,room_id,user_id,request_hash,revision,focus_id,created_at) VALUES(?,?,?,?,?,?,?)",
         opId,
         room.id,
         user.id,
@@ -372,10 +403,18 @@ function createDomain(store, maxRooms = 500) {
       };
     });
   }
-  function replace(user, room, input, expectedRevision, label) {
+  function replace(user, room, input, expectedRevision, label, projectVersion) {
     return store.transaction(() => {
       room = roomFor(room.id, user);
       owned(room);
+      const existing = A.read(room);
+      assert(
+        existing.length === 1 ||
+          input.format === "pixel-art-v3" ||
+          projectVersion === 3,
+        "Refresh this page before replacing an animation.",
+        409,
+      );
       if (expectedRevision !== undefined)
         assert(
           integer(expectedRevision, 0, Number.MAX_SAFE_INTEGER) ===
@@ -385,18 +424,91 @@ function createDomain(store, maxRooms = 500) {
         );
       else
         assert(
-          L.read(room).length === 1,
+          existing.length === 1 && existing[0].layers.length === 1,
           "Refresh this page before restoring a layered project.",
           409,
         );
-      const project = L.project(input);
+      const project = A.project(input);
       assert(
         project.width === room.width && project.height === room.height,
         "Import a different canvas size from the gallery.",
       );
       saveSnapshot(room, label);
-      persistStructure(room, project.layers, true);
+      persistFrames(room, project.frames, true, true);
       return state(roomFor(room.id, user));
+    });
+  }
+  function frameAction(user, room, packet) {
+    object(packet);
+    const opId = operationId(packet.operationId),
+      fingerprint = hash(
+        JSON.stringify([
+          "frame",
+          packet.action,
+          packet.frameId,
+          packet.name,
+          packet.duration,
+          packet.direction,
+          packet.expectedRevision,
+        ]),
+      );
+    return store.transaction(() => {
+      room = roomFor(room.id, user);
+      owned(room);
+      const previous = store.get(
+        "SELECT * FROM layer_actions WHERE id=?",
+        opId,
+      );
+      if (previous) {
+        assert(
+          previous.room_id === room.id &&
+            previous.user_id === user.id &&
+            previous.request_hash === fingerprint,
+          "Operation conflict",
+          409,
+        );
+        return {
+          room: state(room),
+          focusFrameId: previous.frame_focus_id,
+          duplicate: true,
+        };
+      }
+      assert(
+        integer(packet.expectedRevision, 0, Number.MAX_SAFE_INTEGER) ===
+          room.layers_revision,
+        "Frames changed in another window. Review the latest version and try again.",
+        409,
+      );
+      const result = A.change(A.read(room), packet, room.width, room.height);
+      if (packet.action === "delete") {
+        saveSnapshot(room, "Before deleting a frame");
+        store.run(
+          "DELETE FROM operations WHERE room_id=? AND frame_id=?",
+          room.id,
+          packet.frameId,
+        );
+      }
+      const revision = persistFrames(room, result.frames, true);
+      store.run(
+        "INSERT INTO layer_actions(id,room_id,user_id,request_hash,revision,focus_id,created_at,frame_focus_id) VALUES(?,?,?,?,?,?,?,?)",
+        opId,
+        room.id,
+        user.id,
+        fingerprint,
+        revision,
+        null,
+        Date.now(),
+        result.focusFrameId,
+      );
+      store.run(
+        "DELETE FROM layer_actions WHERE room_id=? AND id NOT IN (SELECT id FROM layer_actions WHERE room_id=? ORDER BY revision DESC LIMIT 64)",
+        room.id,
+        room.id,
+      );
+      return {
+        room: state(roomFor(room.id, user)),
+        focusFrameId: result.focusFrameId,
+      };
     });
   }
   return {
@@ -410,6 +522,7 @@ function createDomain(store, maxRooms = 500) {
     layerAction,
     checkpoint,
     replace,
+    frameAction,
   };
 }
 module.exports = { createDomain };

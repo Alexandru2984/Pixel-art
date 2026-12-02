@@ -10,6 +10,7 @@ const { createDomain } = require("./domain");
 const { attachRealtime } = require("./realtime");
 const S = require("./security");
 const L = require("./layers");
+const A = require("./animation");
 const {
   assert,
   object,
@@ -170,7 +171,7 @@ function createApplication(options = {}) {
   app.use(express.json({ limit: "1mb", strict: true }));
   app.get("/api/health", (_req, res) => {
     store.get("SELECT 1");
-    res.json({ status: "ok", version: "2.1.0" });
+    res.json({ status: "ok", version: "2.2.0" });
   });
   app.get("/api/session", (req, res) => {
     const s = session(req);
@@ -343,7 +344,7 @@ function createApplication(options = {}) {
       ...params,
     ).n;
     const rows = store.all(
-      `SELECT r.id,r.name,r.description,r.owner_id,r.width,r.height,r.visibility,r.collaboration,r.locked,r.revision,r.updated_at,r.created_at,u.username AS owner FROM rooms r LEFT JOIN users u ON u.id=r.owner_id WHERE ${filter} ORDER BY ${sort === "name" ? "r.name COLLATE NOCASE,r.id" : sort === "newest" ? "r.id DESC" : "r.updated_at DESC,r.id DESC"} LIMIT 12 OFFSET ?`,
+      `SELECT r.id,r.name,r.description,r.owner_id,r.width,r.height,r.visibility,r.collaboration,r.locked,r.revision,r.updated_at,r.created_at,r.frames_count,u.username AS owner FROM rooms r LEFT JOIN users u ON u.id=r.owner_id WHERE ${filter} ORDER BY ${sort === "name" ? "r.name COLLATE NOCASE,r.id" : sort === "newest" ? "r.id DESC" : "r.updated_at DESC,r.id DESC"} LIMIT 12 OFFSET ?`,
       ...params,
       (page - 1) * 12,
     );
@@ -409,6 +410,14 @@ function createApplication(options = {}) {
     refresh(r.id);
     res.json(result);
   });
+  app.post("/api/rooms/:id/frames", (req, res) => {
+    const s = mutate(req),
+      r = domain.roomFor(req.params.id, s.user);
+    structureBudget(req, r);
+    const result = domain.frameAction(s.user, r, req.body);
+    if (!result.duplicate) refresh(r.id);
+    res.json(result);
+  });
   app.get("/api/rooms/:id/preview.svg", (req, res) => {
     const r = domain.roomFor(req.params.id, session(req)?.user),
       pixels = readCanvas(r).state,
@@ -472,7 +481,8 @@ function createApplication(options = {}) {
           s.user,
           { ...object(req.body), width: r.width, height: r.height },
           domain.state(r).state,
-          L.read(r),
+          A.read(r)[0].layers,
+          A.read(r),
         ),
       );
   });
@@ -480,8 +490,8 @@ function createApplication(options = {}) {
     const s = mutate(req);
     rate(req, "create", 20);
     const b = object(req.body);
-    const p = L.project(b);
-    res.status(201).json(domain.create(s.user, b, p.state, p.layers));
+    const p = A.project(b);
+    res.status(201).json(domain.create(s.user, b, p.state, p.layers, p.frames));
   });
   app.get("/api/rooms/:id/members", (req, res) => {
     const s = requireUser(req),
@@ -609,7 +619,7 @@ function createApplication(options = {}) {
       r = domain.roomFor(req.params.id, s.user);
     domain.owned(r);
     const snapshot = store.get(
-      "SELECT state_json,layers_json FROM snapshots WHERE id=? AND room_id=?",
+      "SELECT state_json,layers_json,animation_json FROM snapshots WHERE id=? AND room_id=?",
       id(req.params.snapshotId),
       r.id,
     );
@@ -619,16 +629,24 @@ function createApplication(options = {}) {
       s.user,
       r,
       {
-        format: snapshot.layers_json ? "pixel-art-v2" : "pixel-art-v1",
+        format: snapshot.animation_json
+          ? "pixel-art-v3"
+          : snapshot.layers_json
+            ? "pixel-art-v2"
+            : "pixel-art-v1",
         width: r.width,
         height: r.height,
         state: JSON.parse(snapshot.state_json),
         layers: snapshot.layers_json
           ? JSON.parse(snapshot.layers_json)
           : undefined,
+        frames: snapshot.animation_json
+          ? JSON.parse(snapshot.animation_json)
+          : undefined,
       },
       object(req.body || {}).expectedRevision,
       "Before checkpoint restore",
+      object(req.body || {}).projectVersion,
     );
     refresh(r.id);
     res.json(result);

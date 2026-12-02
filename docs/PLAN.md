@@ -65,6 +65,25 @@ paid services or new hosting provider is required.
 
 ## Later product opportunities
 
+## Animation release acceptance
+
+- Normalize older canvases/projects to one frame, preserving existing stored
+  fields during migration. Use schema 3 and editable project format v3.
+- Keep 1–16 frames with independent layer stacks, stable IDs and 40–2000 ms timing.
+  Owners manage frames; authorized editors paint unlocked layers in a chosen frame.
+- Share the existing 65,536-layer-pixel budget across all frames. Keep HTTP/file
+  limits; avoid repeating the first stack in room-state packets.
+- Scope operations and conditional undo by frame and layer. Preserve full animation
+  checkpoints, private remixes and safe structural retries/revision checks.
+- Add a responsive timeline, manual looping preview, previous-frame onion skin,
+  frame settings, blank/duplicate/reorder/delete and bounded PNG sprite sheets.
+- Export a timing/coordinates map and lossless editable animation; v1/v2 imports
+  remain supported. Onion skin is display-only and never exported.
+- Verify two-client editing, recovery, preview/timing, PNG pixels, maximum projects,
+  mobile controls, copied-data migration and encrypted schema-3 recovery.
+
+## Later product opportunities
+
 The offsite follow-up uses the configured encrypted Google Drive remote, verifies
 each uploaded recovery point with a downloaded restore rehearsal and checks
 freshness independently of application readiness. Local and remote retention are

@@ -2,7 +2,7 @@
 const { DatabaseSync } = require("node:sqlite");
 const { mkdirSync, chmodSync } = require("node:fs");
 const path = require("node:path");
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 function openDatabase(filename) {
   if (filename !== ":memory:")
     mkdirSync(path.dirname(filename), { recursive: true, mode: 0o700 });
@@ -33,6 +33,8 @@ function openDatabase(filename) {
     layers_json: "TEXT",
     layers_revision: "INTEGER NOT NULL DEFAULT 0",
     history_epoch: "INTEGER NOT NULL DEFAULT 0",
+    animation_json: "TEXT",
+    frames_count: "INTEGER NOT NULL DEFAULT 1",
   };
   for (const [name, type] of Object.entries(additions))
     if (!columns.has(name))
@@ -53,6 +55,9 @@ function openDatabase(filename) {
   for (const [table, column, type] of [
     ["operations", "layer_id", "TEXT NOT NULL DEFAULT 'base'"],
     ["snapshots", "layers_json", "TEXT"],
+    ["snapshots", "animation_json", "TEXT"],
+    ["operations", "frame_id", "TEXT NOT NULL DEFAULT 'base'"],
+    ["layer_actions", "frame_focus_id", "TEXT"],
   ]) {
     if (
       !db
