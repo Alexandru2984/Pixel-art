@@ -87,6 +87,10 @@ class OffsiteTests(unittest.TestCase):
         metadata = json.loads(self.runner('cat', self.remote + '/metadata/latest.json'))
         self.assertEqual(metadata['sha256'], self.original)
         self.assertEqual((self.state / 'last-success.json').stat().st_mode & 0o777, 0o600)
+        # Provider timestamps can differ without changing any encrypted bytes.
+        for file in (self.root / 'ciphertext').rglob('*'):
+            if file.is_file():
+                os.utime(file, (0, 0))
         retried = self.upload()
         self.assertEqual(retried['snapshot'], status['snapshot'])
         self.assertEqual(retried['retained'], 30)
@@ -125,6 +129,25 @@ class OffsiteTests(unittest.TestCase):
         self.assertEqual(success.read_text(), 'previous verified success')
         self.assertEqual(O.digest(self.latest), self.original)
         self.assertEqual(list(self.state.glob('verify-*')), [])
+
+    def test_same_size_cloud_corruption_is_detected_before_retention(self):
+        self.upload()
+        success = (self.state / 'last-success.json').read_text()
+        encoded = self.runner('backend', 'encode', 'test-crypt:', 'pixel-art/snapshots/' + self.latest.name).strip()
+        ciphertext = self.root / 'ciphertext' / encoded
+        data = bytearray(ciphertext.read_bytes())
+        data[40] ^= 1
+        ciphertext.write_bytes(data)
+        calls = []
+        def record(*arguments):
+            calls.append(arguments[0])
+            return self.runner(*arguments)
+        with self.assertRaisesRegex(RuntimeError, 'cryptcheck'):
+            self.upload(record)
+        self.assertNotIn('deletefile', calls)
+        self.assertNotIn('copyto', calls)
+        self.assertEqual((self.state / 'last-success.json').read_text(), success)
+        self.assertEqual(O.digest(self.latest), self.original)
 
     def test_plaintext_destinations_unsafe_roots_and_public_credentials_rejected(self):
         for remote in ('test-crypt:', 'test-crypt:../pixel-art', 'test-crypt:pixel-art/../other', '/tmp/plaintext'):

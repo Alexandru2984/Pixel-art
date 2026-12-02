@@ -120,7 +120,8 @@ def upload(snapshots, state, config, remote=REMOTE, rclone=None, release=Path('/
             counts = inspect_database(latest)
             sha256 = digest(latest)
             target = remote + '/snapshots'
-            rclone('copy', staged, target, '--immutable', '--no-update-modtime')
+            # Provider timestamps can drift; cryptcheck below validates every byte.
+            rclone('copy', staged, target, '--immutable', '--size-only', '--no-update-modtime')
             rclone('cryptcheck', staged, target, '--one-way')
             downloaded = work / 'restored.sqlite'
             rclone('copyto', target + '/' + latest.name, downloaded, '--ignore-times')

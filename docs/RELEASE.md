@@ -9,8 +9,9 @@ Date: 2026-12-02 (Europe/Bucharest).
 - 3 black-box operating checks: consistent WAL backup/14-copy retention, clean
   startup/shutdown through a permission-restricted Unix socket, and refusal to
   overwrite regular data files when a socket path is misconfigured.
-- 6 offsite recovery cases with real rclone encryption on a temporary local
-  backend: round trip/retention/isolation, corruption, failed provider, unsafe
+- 7 offsite recovery cases with real rclone encryption on a temporary local
+  backend: round trip/retention/isolation, timestamp changes, same-size cloud
+  corruption, damaged downloads, failed provider, unsafe
   encryption configuration, stale backups and concurrent snapshot rotation.
 - 11 Chromium product scenarios: search/favorites, local drawing/history/reload,
   keyboard/modal focus, private rooms/invitations/checkpoints, touch controls,
@@ -70,6 +71,23 @@ The final proxy template and deployment guard handling are tracked in `ops/`.
 - The final Nginx policy emits one copy of each security/cache header. HTML uses
   `no-transform` to avoid incompatible edge-injected scripts while retaining
   strict `script-src 'self'`. API `no-store` and immutable asset caching remain.
+
+## Encrypted offsite follow-up
+
+- The real hardened upload service completed a Google Drive upload, cryptcheck,
+  downloaded SHA-256 comparison, integrity/foreign-key validation and disposable
+  session/invitation revocation. The recovered data preserved 1 account and 2 rooms.
+- The underlying raw Drive object was independently read: it has the encrypted
+  rclone header and encrypted path components. The app account cannot read backup
+  snapshots or the private offsite credentials. Temporary recovery copies were removed.
+- Upload/retry and hourly freshness timers are enabled. Initial upload and freshness
+  services returned exit 0. Local retention is 14 snapshots; cloud retention is 30
+  active points, with older objects moved to Drive trash after successful checks.
+- Public privacy copy reflects encrypted Google Drive recovery. Its real-domain
+  browser check passed at 320px with no overflow or console errors.
+- Seven isolated encryption/failure cases bring automated coverage to 44 cases.
+  Timestamp drift is reproduced locally; immutable retries tolerate metadata
+  differences while same-size corruption still fails cryptographic verification.
 
 ## Remaining limits
 

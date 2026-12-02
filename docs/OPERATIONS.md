@@ -80,6 +80,9 @@ download, SHA-256 comparison, SQLite integrity/foreign-key checks and a session/
 invitation revocation rehearsal on the disposable downloaded database. The live
 database is inaccessible to this worker. Local backup rotation never waits for
 network operations. Concurrent uploads are prevented by a private lock.
+Copy retries compare existing file sizes to tolerate provider timestamp changes;
+the mandatory cryptographic check and downloaded SHA-256 comparison still reject
+same-size corruption before any retention changes.
 
 Only after those checks pass does retention reduce matching timestamped files to
 30 active remote recovery points. Unrecognized files and other project paths are
@@ -127,9 +130,10 @@ set `pixelart:pixelart` ownership and 0600 permissions, then atomically replace 
 stopped database, removing only its stopped WAL/SHM sidecars. Restart and verify
 readiness and counts. Never restore only the main file while the service is running.
 
-The six isolated offsite tests use actual rclone encryption on a temporary local
+The seven isolated offsite tests use actual rclone encryption on a temporary local
 backend: successful round trip, 30-point retention and path isolation, revoked
-restore sessions, damaged download, network failure, plaintext/unsafe config
+restore sessions, timestamp changes, same-size cloud corruption, damaged download,
+network failure, plaintext/unsafe config
 rejection, stale recovery checks and snapshot/rotation locking. They never use
 real cloud credentials or production data:
 `python3 -B ops/test_offsite.py` (requires rclone).
