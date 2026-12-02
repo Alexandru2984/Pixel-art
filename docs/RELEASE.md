@@ -175,6 +175,23 @@ The final proxy template and deployment guard handling are tracked in `ops/`.
 - SQLite remains schema 3. No new production data stores, vendor integrations or
   dependency packages were added. Local device copies remain outside VPS backups.
   See [TEMPLATES.md](TEMPLATES.md) for storage/recovery boundaries.
+- Production application release `31125fc2ab336318793060f75c756f6e18724e20`
+  reports 2.3.0. A native schema-3 rehearsal preserved every protected field on a
+  consistent real-data copy. Live SQLite integrity/FK checks pass and counts
+  remain 1 account / 2 rooms. The private service is active with no automatic restarts.
+- Real-domain Chromium passed anonymous room reads, all twelve template cards,
+  animated starter customization, palette/size settings, editable download,
+  prior local draft recovery, device copies, public/private metadata and 320px
+  layouts. Browser errors are zero. Light-theme colors were checked after
+  transition completion; desktop/mobile screenshots were visually reviewed.
+  No production account login or persisted drawing was used.
+- The hardened Google Drive worker verified schema-3 snapshot
+  `20261202T163102.938436Z.sqlite` with cryptcheck, fresh download/hash comparison,
+  integrity/FK validation and disposable session/invitation revocation. Seven
+  recovery points are retained; app readiness/offsite freshness checks return 0.
+- Both full dependency audits report zero known vulnerabilities. Source stages use
+  the owner's existing Git identity with no assistant/coauthor attribution and
+  are pushed after live verification.
 
 ## Remaining limits
 
