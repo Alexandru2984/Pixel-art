@@ -106,6 +106,15 @@ The final proxy template and deployment guard handling are tracked in `ops/`.
 - The manifest obtains its schema version from storage. Deployment compares
   protected fields while stopped, then starts the service. Incompatible automatic
   downgrade/rollback is refused. See [the layer contract](LAYERS.md).
+- Studio 2.1 is published from application commit
+  `5a4a6f45dd8d54fa3d7b61e463a7b30af628446b`. The live health endpoint reports
+  2.1.0. Real-domain browser checks passed for an anonymous read-only room,
+  two-layer local drawing and 320px layout with zero console/application errors.
+  No production account login or drawing mutation was used.
+- The real offsite worker completed cryptographic verification and a downloaded
+  restore of a schema-2 snapshot from this release. Its source integrity and
+  foreign keys were checked, counts remain 1 account / 2 rooms, and four cloud
+  recovery points were retained at rollout. App and offsite checks returned exit 0.
 
 ## Remaining limits
 
