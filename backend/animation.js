@@ -51,16 +51,18 @@ function validate(frames, width, height, internal = false) {
   });
 }
 function read(room) {
-  if (!room.animation_json)
-    return [
-      {
-        id: "base",
-        name: "Frame 1",
-        duration: DEFAULT_DURATION,
-        layers: L.read(room),
-      },
-    ];
   try {
+    if (room.animation_json === null || room.animation_json === undefined) {
+      S.assert(room.frames_count === undefined || room.frames_count === 1);
+      return [
+        {
+          id: "base",
+          name: "Frame 1",
+          duration: DEFAULT_DURATION,
+          layers: L.read(room),
+        },
+      ];
+    }
     const frames = validate(
       JSON.parse(room.animation_json),
       room.width,

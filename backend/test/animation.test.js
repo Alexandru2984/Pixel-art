@@ -405,6 +405,33 @@ test("malformed animations and corrupt saved frame data fail closed", async (t) 
     f.store.get("SELECT revision FROM rooms WHERE id=?", room.id).revision,
     0,
   );
+  for (const [json, count] of [
+    [null, 2],
+    ["", 1],
+    [JSON.stringify(A.validate([first], 16, 16)), 2],
+  ]) {
+    f.store.run(
+      "UPDATE rooms SET animation_json=?,frames_count=? WHERE id=?",
+      json,
+      count,
+      room.id,
+    );
+    T.equal((await f.req(`/rooms/${room.id}`)).status, 503);
+    T.throws(
+      () =>
+        f.domain.paint(owner.user, f.domain.roomFor(room.id, owner.user), {
+          frameId: "base",
+          layerId: "base",
+          operationId: randomUUID(),
+          pixels: [{ i: 0, color: "#ffffff" }],
+        }),
+      { status: 503 },
+    );
+    T.equal(
+      f.store.get("SELECT revision FROM rooms WHERE id=?", room.id).revision,
+      0,
+    );
+  }
 });
 
 test("maximum animations fit the wire budget without repeating the first stack", async (t) => {
