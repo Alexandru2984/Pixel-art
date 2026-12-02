@@ -186,7 +186,8 @@ function change(layers, action, width, height) {
         action.direction === 1 || action.direction === -1,
         "Invalid layer direction",
       );
-      const destination = index + action.direction;
+      // Use literal numeric offsets, never a request value as an array property.
+      const destination = action.direction === 1 ? index + 1 : index - 1;
       S.assert(
         destination >= 0 && destination < next.length,
         "Layer is already at the edge",

@@ -173,15 +173,12 @@ test("layer edits are owner-only, revision-checked, idempotent and bounded", asy
     ).status,
     200,
   );
-  A.equal(
-    (
-      await f.action(owner, room.id, "move", {
-        layerId: "base",
-        direction: 100,
-      })
-    ).status,
-    400,
-  );
+  for (const direction of [100, 1.5, "__proto__", "constructor", {}, null])
+    A.equal(
+      (await f.action(owner, room.id, "move", { layerId: "base", direction }))
+        .status,
+      400,
+    );
   const large = await f.room(owner, { width: 128, height: 128 });
   A.equal(
     (await f.request(`/rooms/${large.id}`, "GET", undefined, owner)).data
@@ -203,6 +200,18 @@ test("two clients paint isolated layers and undo preserves newer collaborators",
   const first = await paint(sa, room.id, "base", "#ff0000");
   await paint(sb, room.id, top, "#0000ff");
   A.equal((await f.request(`/rooms/${room.id}`)).data.state[0], "#0000ff");
+  const lowered = await f.action(a, room.id, "move", {
+    layerId: top,
+    direction: -1,
+  });
+  A.equal(lowered.status, 200);
+  A.equal(lowered.data.room.state[0], "#ff0000");
+  const raised = await f.action(a, room.id, "move", {
+    layerId: top,
+    direction: 1,
+  });
+  A.equal(raised.status, 200);
+  A.equal(raised.data.room.state[0], "#0000ff");
   const result = await emit(sa, "history", {
     roomId: room.id,
     layerId: "base",
