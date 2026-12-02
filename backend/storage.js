@@ -6,6 +6,10 @@ function openDatabase(filename) {
   if (filename !== ":memory:")
     mkdirSync(path.dirname(filename), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(filename);
+  if (db.prepare("PRAGMA user_version").get().user_version > 2) {
+    db.close();
+    throw new Error("This application cannot open a newer database schema");
+  }
   db.exec(
     "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;",
   );
@@ -25,6 +29,9 @@ function openDatabase(filename) {
     revision: "INTEGER NOT NULL DEFAULT 0",
     versions_json: "TEXT",
     updated_at: "TEXT NOT NULL DEFAULT ''",
+    layers_json: "TEXT",
+    layers_revision: "INTEGER NOT NULL DEFAULT 0",
+    history_epoch: "INTEGER NOT NULL DEFAULT 0",
   };
   for (const [name, type] of Object.entries(additions))
     if (!columns.has(name))
@@ -40,7 +47,21 @@ function openDatabase(filename) {
     CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY,room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,revision INTEGER NOT NULL,changes_json TEXT NOT NULL,undone INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS operations_room ON operations(room_id,revision DESC);
     CREATE TABLE IF NOT EXISTS snapshots(id INTEGER PRIMARY KEY AUTOINCREMENT,room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,name TEXT NOT NULL,state_json TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
-    PRAGMA user_version=1;`);
+    CREATE TABLE IF NOT EXISTS layer_actions(id TEXT PRIMARY KEY,room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,request_hash TEXT NOT NULL,revision INTEGER NOT NULL,focus_id TEXT,created_at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS layer_actions_room ON layer_actions(room_id,revision DESC);`);
+  for (const [table, column, type] of [
+    ["operations", "layer_id", "TEXT NOT NULL DEFAULT 'base'"],
+    ["snapshots", "layers_json", "TEXT"],
+  ]) {
+    if (
+      !db
+        .prepare(`PRAGMA table_info(${table})`)
+        .all()
+        .some((c) => c.name === column)
+    )
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  }
+  db.exec("PRAGMA user_version=2");
   if (filename !== ":memory:") chmodSync(filename, 0o600);
   return {
     db,

@@ -47,6 +47,26 @@ paid services or new hosting provider is required.
 
 ## Later product opportunities
 
+## Layer release acceptance
+
+- Normalize existing canvases and v1 project files to a single Background layer
+  without rewriting stored artwork during migration. Export v2 projects with all
+  layer pixels, names, order, visibility and locks; PNG uses the visible composite.
+- Room owners manage layer structure; collaborators paint visible, unlocked
+  layers. Hidden layers are drawing controls, not a separate privacy boundary.
+- Preserve per-layer conditional undo, reject stale structural edits and make
+  retained structure requests idempotent. Reject legacy writes to layered rooms.
+- Limit canvases to eight layers and 65,536 layer pixels in total (four layers on
+  128×128 canvases). Bound request size, history and global drawing/structure work.
+- Checkpoints and private remixes preserve layers. Automatically checkpoint before
+  deleting layers or replacing a project; full restores start a new undo epoch.
+- Test local drafts, save/reload, two-client updates, import/export, deleted/locked
+  targets, malformed files, 320px controls and consistent PNG composition.
+- Prepare a verified backup and schema-aware deployment/rollback guard before
+  production rollout. Push after source, browser and live checks are complete.
+
+## Later product opportunities
+
 The offsite follow-up uses the configured encrypted Google Drive remote, verifies
 each uploaded recovery point with a downloaded restore rehearsal and checks
 freshness independently of application readiness. Local and remote retention are

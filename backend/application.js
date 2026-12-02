@@ -3,13 +3,13 @@ const express = require("express");
 const http = require("node:http");
 const path = require("node:path");
 const { existsSync, readFileSync } = require("node:fs");
-const { randomUUID } = require("node:crypto");
 const bcrypt = require("bcrypt");
 const { rateLimit, ipKeyGenerator } = require("express-rate-limit");
 const { openDatabase } = require("./storage");
 const { createDomain } = require("./domain");
 const { attachRealtime } = require("./realtime");
 const S = require("./security");
+const L = require("./layers");
 const {
   assert,
   object,
@@ -167,10 +167,10 @@ function createApplication(options = {}) {
       next(e);
     }
   });
-  app.use(express.json({ limit: "650kb", strict: true }));
+  app.use(express.json({ limit: "1mb", strict: true }));
   app.get("/api/health", (_req, res) => {
     store.get("SELECT 1");
-    res.json({ status: "ok", version: "2.0.0" });
+    res.json({ status: "ok", version: "2.1.0" });
   });
   app.get("/api/session", (req, res) => {
     const s = session(req);
@@ -343,7 +343,7 @@ function createApplication(options = {}) {
       ...params,
     ).n;
     const rows = store.all(
-      `SELECT r.*,u.username AS owner FROM rooms r LEFT JOIN users u ON u.id=r.owner_id WHERE ${filter} ORDER BY ${sort === "name" ? "r.name COLLATE NOCASE,r.id" : sort === "newest" ? "r.id DESC" : "r.updated_at DESC,r.id DESC"} LIMIT 12 OFFSET ?`,
+      `SELECT r.id,r.name,r.description,r.owner_id,r.width,r.height,r.visibility,r.collaboration,r.locked,r.revision,r.updated_at,r.created_at,u.username AS owner FROM rooms r LEFT JOIN users u ON u.id=r.owner_id WHERE ${filter} ORDER BY ${sort === "name" ? "r.name COLLATE NOCASE,r.id" : sort === "newest" ? "r.id DESC" : "r.updated_at DESC,r.id DESC"} LIMIT 12 OFFSET ?`,
       ...params,
       (page - 1) * 12,
     );
@@ -367,6 +367,48 @@ function createApplication(options = {}) {
   app.get("/api/rooms/:id", (req, res) =>
     res.json(domain.state(domain.roomFor(req.params.id, session(req)?.user))),
   );
+  function structureBudget(req, room) {
+    domain.owned(room);
+    rate(req, "layers", 60);
+    assert(
+      limiter.allow("structure:" + room.id, 60),
+      "Layer controls are busy. Try again shortly.",
+      429,
+    );
+    assert(
+      limiter.allow(
+        "structure-work",
+        16777216,
+        60000,
+        room.width * room.height * L.layerLimit(room.width, room.height),
+      ),
+      "Project processing is busy. Try again shortly.",
+      429,
+    );
+  }
+  app.post("/api/rooms/:id/layers", (req, res) => {
+    const s = mutate(req),
+      r = domain.roomFor(req.params.id, s.user);
+    structureBudget(req, r);
+    const result = domain.layerAction(s.user, r, req.body);
+    if (!result.duplicate) refresh(r.id);
+    res.json(result);
+  });
+  app.post("/api/rooms/:id/project", (req, res) => {
+    const s = mutate(req),
+      r = domain.roomFor(req.params.id, s.user),
+      b = object(req.body);
+    structureBudget(req, r);
+    const result = domain.replace(
+      s.user,
+      r,
+      b,
+      b.expectedRevision,
+      "Before project import",
+    );
+    refresh(r.id);
+    res.json(result);
+  });
   app.get("/api/rooms/:id/preview.svg", (req, res) => {
     const r = domain.roomFor(req.params.id, session(req)?.user),
       pixels = readCanvas(r).state,
@@ -429,7 +471,8 @@ function createApplication(options = {}) {
         domain.create(
           s.user,
           { ...object(req.body), width: r.width, height: r.height },
-          readCanvas(r).state,
+          domain.state(r).state,
+          L.read(r),
         ),
       );
   });
@@ -437,9 +480,8 @@ function createApplication(options = {}) {
     const s = mutate(req);
     rate(req, "create", 20);
     const b = object(req.body);
-    assert(b.format === "pixel-art-v1", "Unsupported project format");
-    assert(Array.isArray(b.state), "Missing project pixels");
-    res.status(201).json(domain.create(s.user, b, b.state));
+    const p = L.project(b);
+    res.status(201).json(domain.create(s.user, b, p.state, p.layers));
   });
   app.get("/api/rooms/:id/members", (req, res) => {
     const s = requireUser(req),
@@ -559,19 +601,7 @@ function createApplication(options = {}) {
       r = domain.roomFor(req.params.id, s.user);
     domain.owned(r);
     const name = text(object(req.body).name, 60, 1);
-    store.transaction(() => {
-      store.run(
-        "INSERT INTO snapshots(room_id,name,state_json) VALUES(?,?,?)",
-        r.id,
-        name,
-        JSON.stringify(readCanvas(r).state),
-      );
-      store.run(
-        "DELETE FROM snapshots WHERE room_id=? AND id NOT IN (SELECT id FROM snapshots WHERE room_id=? ORDER BY id DESC LIMIT 8)",
-        r.id,
-        r.id,
-      );
-    });
+    domain.checkpoint(s.user, r, name);
     res.status(201).json({ ok: true });
   });
   app.post("/api/rooms/:id/snapshots/:snapshotId/restore", (req, res) => {
@@ -579,16 +609,28 @@ function createApplication(options = {}) {
       r = domain.roomFor(req.params.id, s.user);
     domain.owned(r);
     const snapshot = store.get(
-      "SELECT state_json FROM snapshots WHERE id=? AND room_id=?",
+      "SELECT state_json,layers_json FROM snapshots WHERE id=? AND room_id=?",
       id(req.params.snapshotId),
       r.id,
     );
     assert(snapshot, "Snapshot not found", 404);
-    const result = domain.paint(s.user, r, {
-      operationId: randomUUID(),
-      pixels: JSON.parse(snapshot.state_json).map((c, i) => ({ i, color: c })),
-    });
-    realtime.broadcast(r.id, "painted", result);
+    structureBudget(req, r);
+    const result = domain.replace(
+      s.user,
+      r,
+      {
+        format: snapshot.layers_json ? "pixel-art-v2" : "pixel-art-v1",
+        width: r.width,
+        height: r.height,
+        state: JSON.parse(snapshot.state_json),
+        layers: snapshot.layers_json
+          ? JSON.parse(snapshot.layers_json)
+          : undefined,
+      },
+      object(req.body || {}).expectedRevision,
+      "Before checkpoint restore",
+    );
+    refresh(r.id);
     res.json(result);
   });
   const maintenance = setInterval(() => {

@@ -11,6 +11,7 @@ const {
   Problem,
 } = require("./security");
 const { randomUUID } = require("node:crypto");
+const { layerLimit } = require("./layers");
 function attachRealtime(
   server,
   { origin, session, limiter, domain, isClosing },
@@ -94,6 +95,13 @@ function attachRealtime(
   function refresh(roomId) {
     for (const socket of io.sockets.sockets.values())
       if (socket.data.roomId === roomId) {
+        if (
+          socket.conn.writeBuffer.length > 8 ||
+          (socket.conn.transport.socket?.bufferedAmount || 0) > 524288
+        ) {
+          socket.disconnect(true);
+          continue;
+        }
         try {
           socket.emit(
             "room_state",
@@ -192,6 +200,16 @@ function attachRealtime(
       );
       const room = domain.roomFor(packet.roomId, user);
       domain.editable(room);
+      assert(
+        limiter.allow(
+          "drawing-work",
+          33554432,
+          60000,
+          room.width * room.height * layerLimit(room.width, room.height),
+        ),
+        "Drawing is busy. Reconnect in a moment.",
+        429,
+      );
       const result = domain.paint(user, room, packet);
       if (!result.duplicate) broadcast(room.id, "painted", result);
       else
