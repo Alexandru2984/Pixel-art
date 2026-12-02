@@ -99,7 +99,7 @@ test("v1 and v2 projects normalize safely and preserve hidden layers without his
     height: 16,
     state,
   });
-  A.equal(first.format, "pixel-art-v2");
+  A.equal(first.format, "pixel-art-v3");
   A.equal(first.layers[0].id, "base");
   const hidden = {
     ...baseLayer(Array(256).fill("#00ff00")),
@@ -107,8 +107,16 @@ test("v1 and v2 projects normalize safely and preserve hidden layers without his
     visible: false,
     locked: true,
   };
-  const file = { ...first, layers: [...first.layers, hidden] };
-  A.deepEqual(parseProject(JSON.parse(JSON.stringify(file))), file);
+  const file = {
+    ...first,
+    format: "pixel-art-v2",
+    layers: [...first.layers, hidden],
+  };
+  delete file.frames;
+  A.deepEqual(
+    parseProject(JSON.parse(JSON.stringify(file))).layers,
+    file.layers,
+  );
   for (const layers of [
     [],
     [first.layers[0], first.layers[0]],
@@ -120,7 +128,7 @@ test("v1 and v2 projects normalize safely and preserve hidden layers without his
   A.equal(
     "versions" in
       parseProject({
-        ...first,
+        ...file,
         layers: [{ ...first.layers[0], versions: [999] }],
       }).layers[0],
     false,

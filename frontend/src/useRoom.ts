@@ -1,14 +1,27 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { io } from "socket.io-client";
 import type { Socket } from "socket.io-client";
 import { api } from "./api";
-import type { Change, Pixel, Project, Layer, LayerAction } from "./editor";
+import type {
+  Change,
+  Pixel,
+  Project,
+  Layer,
+  LayerAction,
+  Frame,
+  FrameAction,
+} from "./editor";
 import {
   parseProject,
   sampleArt,
   composite,
   changeLayers,
   layerLimit,
+  baseFrame,
+  availableLayerLimit,
+  changeFrames,
+  frameCells,
+  projectFile,
 } from "./editor";
 import { readLocal, writeLocal, useApp } from "./state";
 import type { RoomMeta } from "./components/Gallery";
@@ -18,8 +31,17 @@ export type RoomData = RoomMeta & {
   layersRevision: number;
   historyEpoch: number;
   layerLimit: number;
+  frames: Frame[];
+  frameCount: number;
+  frameLimit: number;
+  activeFrameId: string;
 };
-type History = { id?: string; pixels?: Change[]; layerId: string };
+type History = {
+  id?: string;
+  pixels?: Change[];
+  layerId: string;
+  frameId: string;
+};
 type Result = {
   ok: boolean;
   error?: string;
@@ -29,6 +51,7 @@ type Result = {
   revision: number;
   pixels: Change[];
   layerId: string;
+  frameId: string;
   status?: number;
 };
 export type Participant = {
@@ -44,11 +67,31 @@ export type Message = {
 };
 export type Cursor = {
   id: string;
+  frameId: string;
   username: string;
   x: number;
   y: number;
   at: number;
 };
+function withFrames(room: RoomData, frames: Frame[]): RoomData {
+  return {
+    ...room,
+    frames,
+    frameCount: frames.length,
+    activeFrameId: frames[0].id,
+    layers: frames[0].layers,
+    state: composite(frames[0].layers, room.width * room.height),
+    layerLimit: availableLayerLimit(frames, frames[0], room.width, room.height),
+    frameLimit: Math.min(16, Math.floor(65536 / (room.width * room.height))),
+  };
+}
+function normalizeRoom(room: RoomData): RoomData {
+  const frames = room.frames?.map((f, index) => ({
+    ...f,
+    layers: f.layers || (index === 0 ? room.layers : []),
+  })) || [baseFrame(room.layers)];
+  return withFrames(room, frames);
+}
 function demoRoom(): RoomData {
   let project = parseProject({
     format: "pixel-art-v1",
@@ -71,6 +114,13 @@ function demoRoom(): RoomData {
     height: project.height,
     state: project.state,
     layers: project.layers,
+    frames: project.frames,
+    frameCount: project.frames.length,
+    frameLimit: Math.min(
+      16,
+      Math.floor(65536 / (project.width * project.height)),
+    ),
+    activeFrameId: project.frames[0].id,
     layersRevision: 0,
     historyEpoch: 0,
     layerLimit: layerLimit(project.width, project.height),
@@ -97,6 +147,9 @@ export function useRoom(roomId: number, isDemo: boolean) {
     [activeLayerId, setActiveLayerId] = useState(
       () => room?.layers.at(-1)?.id || "base",
     ),
+    [activeFrameId, setActiveFrameId] = useState(
+      () => room?.frames[0].id || "base",
+    ),
     [people, setPeople] = useState<Participant[]>([]),
     [messages, setMessages] = useState<Message[]>([]),
     [cursors, setCursors] = useState<Record<string, Cursor>>({});
@@ -105,11 +158,14 @@ export function useRoom(roomId: number, isDemo: boolean) {
     current = useRef(room),
     busy = useRef(false),
     selected = useRef(activeLayerId),
+    selectedFrame = useRef(activeFrameId),
+    rememberedLayers = useRef(new Map<string, string>()),
     routeId = useRef(isDemo ? 0 : roomId),
     lastCursor = useRef(0);
   routeId.current = isDemo ? 0 : roomId;
   function update(next: RoomData) {
     if (next.id !== routeId.current) return;
+    next = normalizeRoom(next);
     const old = current.current;
     if (old?.id === next.id && old.revision > next.revision) return;
     if (old && old.historyEpoch !== next.historyEpoch) {
@@ -118,28 +174,68 @@ export function useRoom(roomId: number, isDemo: boolean) {
     } else {
       const keep = (entries: History[]) =>
         entries.filter((entry) =>
-          next.layers.some((l) => l.id === entry.layerId),
+          next.frames.some(
+            (f) =>
+              f.id === entry.frameId &&
+              f.layers.some((l) => l.id === entry.layerId),
+          ),
         );
       setUndo(keep);
       setRedo(keep);
     }
+    const frame =
+      next.frames.find((f) => f.id === selectedFrame.current) || next.frames[0];
+    selectedFrame.current = frame.id;
+    setActiveFrameId(frame.id);
+    for (const id of rememberedLayers.current.keys())
+      if (!next.frames.some((f) => f.id === id))
+        rememberedLayers.current.delete(id);
     const chosen =
-      next.layers.find((l) => l.id === selected.current) ||
-      next.layers
+      frame.layers.find(
+        (l) =>
+          l.id === (rememberedLayers.current.get(frame.id) || selected.current),
+      ) ||
+      frame.layers
         .slice()
         .reverse()
         .find((l) => l.visible && !l.locked) ||
-      next.layers.at(-1)!;
+      frame.layers.at(-1)!;
     selected.current = chosen.id;
     setActiveLayerId(chosen.id);
     current.current = next;
     setRoom(next);
   }
   function selectLayer(id: string) {
-    if (busy.current || !current.current?.layers.some((l) => l.id === id))
-      return;
+    const frame = current.current?.frames.find(
+      (f) => f.id === selectedFrame.current,
+    );
+    if (busy.current || !frame?.layers.some((l) => l.id === id)) return;
     selected.current = id;
     setActiveLayerId(id);
+    rememberedLayers.current.set(frame.id, id);
+  }
+  function focusFrame(id: string, layerId?: string) {
+    const frame = current.current?.frames.find((f) => f.id === id);
+    if (!frame) return;
+    rememberedLayers.current.set(selectedFrame.current, selected.current);
+    selectedFrame.current = id;
+    setActiveFrameId(id);
+    const chosen =
+      frame.layers.find(
+        (l) =>
+          l.id ===
+          (layerId || rememberedLayers.current.get(id) || selected.current),
+      ) ||
+      frame.layers
+        .slice()
+        .reverse()
+        .find((l) => l.visible && !l.locked) ||
+      frame.layers.at(-1)!;
+    selected.current = chosen.id;
+    setActiveLayerId(chosen.id);
+  }
+  function selectFrame(id: string) {
+    if (!busy.current) focusFrame(id);
   }
   async function resync() {
     if (!isDemo) update(await api<RoomData>(`/rooms/${roomId}`));
@@ -177,7 +273,8 @@ export function useRoom(roomId: number, isDemo: boolean) {
           )
             return;
           const r = current.current,
-            target = r.layers.find((l) => l.id === result.layerId);
+            frame = r.frames.find((f) => f.id === (result.frameId || "base")),
+            target = frame?.layers.find((l) => l.id === result.layerId);
           if (!target || result.revision !== r.revision + 1) {
             void api<RoomData>(`/rooms/${roomId}`)
               .then((data) => {
@@ -190,15 +287,15 @@ export function useRoom(roomId: number, isDemo: boolean) {
           }
           const pixels = target.state.slice();
           for (const p of result.pixels) pixels[p.i] = p.color;
-          const layers = r.layers.map((l) =>
+          const layers = frame!.layers.map((l) =>
             l.id === target.id ? { ...l, state: pixels } : l,
           );
-          update({
-            ...r,
-            layers,
-            state: composite(layers, r.width * r.height),
-            revision: result.revision,
-          });
+          update(
+            withFrames(
+              { ...r, revision: result.revision },
+              r.frames.map((f) => (f.id === frame!.id ? { ...f, layers } : f)),
+            ),
+          );
         });
         s.on("connect", () => {
           s!
@@ -313,19 +410,7 @@ export function useRoom(roomId: number, isDemo: boolean) {
   }, [roomId, isDemo, session.csrf, userId]);
   useEffect(() => {
     if (isDemo && room) {
-      setLocalSaved(
-        writeLocal(
-          "draft",
-          JSON.stringify({
-            format: "pixel-art-v2",
-            name: room.name,
-            width: room.width,
-            height: room.height,
-            state: room.state,
-            layers: room.layers,
-          }),
-        ),
-      );
+      setLocalSaved(writeLocal("draft", JSON.stringify(projectFile(room))));
     }
   }, [isDemo, room]);
   async function send(event: string, packet: unknown): Promise<Result> {
@@ -352,13 +437,23 @@ export function useRoom(roomId: number, isDemo: boolean) {
         ),
     );
   }
-  async function commit(changes: Change[], requestedLayer = selected.current) {
+  async function commit(
+    changes: Change[],
+    requestedLayer = selected.current,
+    requestedFrame = selectedFrame.current,
+  ) {
     const r = current.current;
     if (!r || !changes.length || busy.current) return;
     busy.current = true;
     setPending(true);
     try {
-      const layer = r.layers.find((l) => l.id === requestedLayer);
+      const frame = r.frames.find((f) => f.id === requestedFrame),
+        layer = frame?.layers.find((l) => l.id === requestedLayer);
+      if (requestedFrame !== selectedFrame.current)
+        throw Object.assign(
+          new Error("The selected frame changed. Start that action again."),
+          { status: 409 },
+        );
       if (!layer || !layer.visible || layer.locked)
         throw Object.assign(
           new Error("Choose a visible, unlocked layer before editing."),
@@ -372,18 +467,18 @@ export function useRoom(roomId: number, isDemo: boolean) {
             inverse.push({ i: p.i, color: next[p.i] });
             next[p.i] = p.color;
           }
-        const layers = r.layers.map((l) =>
+        const layers = frame!.layers.map((l) =>
           l.id === layer.id ? { ...l, state: next } : l,
         );
-        update({
-          ...r,
-          layers,
-          state: composite(layers, next.length),
-          revision: r.revision + 1,
-        });
+        update(
+          withFrames(
+            { ...r, revision: r.revision + 1 },
+            r.frames.map((f) => (f.id === frame!.id ? { ...f, layers } : f)),
+          ),
+        );
         setUndo((old) => [
           ...old.slice(-99),
-          { pixels: inverse, layerId: layer.id },
+          { pixels: inverse, layerId: layer.id, frameId: frame!.id },
         ]);
       } else {
         const result = await send("paint", {
@@ -391,11 +486,17 @@ export function useRoom(roomId: number, isDemo: boolean) {
           operationId: crypto.randomUUID(),
           pixels: changes,
           layerId: layer.id,
+          frameId: frame!.id,
         });
+        if (routeId.current !== r.id) return;
         if (result.changed)
           setUndo((old) => [
             ...old.slice(-199),
-            { id: result.operationId, layerId: result.layerId },
+            {
+              id: result.operationId,
+              layerId: result.layerId,
+              frameId: result.frameId,
+            },
           ]);
         if (result.skipped)
           notify(`${result.skipped} pixels kept their newer changes.`);
@@ -424,7 +525,8 @@ export function useRoom(roomId: number, isDemo: boolean) {
     busy.current = true;
     setPending(true);
     try {
-      const target = r.layers.find((l) => l.id === entry.layerId);
+      const frame = r.frames.find((f) => f.id === entry.frameId),
+        target = frame?.layers.find((l) => l.id === entry.layerId);
       if (!target || !target.visible || target.locked)
         throw new Error(
           target
@@ -433,7 +535,7 @@ export function useRoom(roomId: number, isDemo: boolean) {
         );
       let opposite: History;
       if (isDemo) {
-        const layer = r.layers.find((l) => l.id === entry.layerId);
+        const layer = frame?.layers.find((l) => l.id === entry.layerId);
         if (!layer || !layer.visible || layer.locked)
           throw new Error(
             "Unlock and show that layer before using its history.",
@@ -444,29 +546,34 @@ export function useRoom(roomId: number, isDemo: boolean) {
           inverse.push({ i: p.i, color: next[p.i] });
           next[p.i] = p.color;
         }
-        const layers = r.layers.map((l) =>
+        const layers = frame!.layers.map((l) =>
           l.id === layer.id ? { ...l, state: next } : l,
         );
-        update({
-          ...r,
-          layers,
-          state: composite(layers, next.length),
-          revision: r.revision + 1,
-        });
-        opposite = { pixels: inverse, layerId: layer.id };
+        update(
+          withFrames(
+            { ...r, revision: r.revision + 1 },
+            r.frames.map((f) => (f.id === frame!.id ? { ...f, layers } : f)),
+          ),
+        );
+        opposite = { pixels: inverse, layerId: layer.id, frameId: frame!.id };
       } else {
         const result = await send("history", {
           roomId,
           operationId: crypto.randomUUID(),
           target: entry.id,
           layerId: entry.layerId,
+          frameId: entry.frameId,
         });
-        opposite = { id: result.operationId, layerId: result.layerId };
+        if (routeId.current !== r.id) return;
+        opposite = {
+          id: result.operationId,
+          layerId: result.layerId,
+          frameId: result.frameId,
+        };
         if (!result.changed)
           notify("Newer contributions were kept. Nothing was overwritten.");
       }
-      selected.current = opposite.layerId;
-      setActiveLayerId(opposite.layerId);
+      focusFrame(opposite.frameId, opposite.layerId);
       if (direction === "undo") {
         setUndo((old) => old.slice(0, -1));
         setRedo((old) => [...old, opposite]);
@@ -485,7 +592,11 @@ export function useRoom(roomId: number, isDemo: boolean) {
     if (Date.now() - lastCursor.current < 90 || !socket.current?.connected)
       return;
     lastCursor.current = Date.now();
-    socket.current.emit("cursor", { x, y }, () => {});
+    socket.current.emit(
+      "cursor",
+      { x, y, frameId: selectedFrame.current },
+      () => {},
+    );
   }
   async function chat(message: string) {
     await send("chat", { text: message });
@@ -494,14 +605,19 @@ export function useRoom(roomId: number, isDemo: boolean) {
     if (!isDemo) return;
     const r = current.current!;
     const normalized = parseProject(project);
-    update({
-      ...r,
-      ...normalized,
-      revision: r.revision + 1,
-      layersRevision: r.layersRevision + 1,
-      historyEpoch: r.historyEpoch + 1,
-      layerLimit: layerLimit(normalized.width, normalized.height),
-    });
+    update(
+      withFrames(
+        {
+          ...r,
+          ...normalized,
+          revision: r.revision + 1,
+          layersRevision: r.layersRevision + 1,
+          historyEpoch: r.historyEpoch + 1,
+          layerLimit: layerLimit(normalized.width, normalized.height),
+        },
+        normalized.frames,
+      ),
+    );
     setUndo([]);
     setRedo([]);
   }
@@ -512,15 +628,24 @@ export function useRoom(roomId: number, isDemo: boolean) {
     setPending(true);
     try {
       let focus: string;
+      const frame = r.frames.find((f) => f.id === selectedFrame.current)!;
       if (isDemo) {
-        const result = changeLayers(r.layers, action, r.width, r.height);
-        update({
-          ...r,
-          layers: result.layers,
-          state: composite(result.layers, r.width * r.height),
-          revision: r.revision + 1,
-          layersRevision: r.layersRevision + 1,
-        });
+        const result = changeLayers(frame.layers, action, r.width, r.height),
+          frames = r.frames.map((f) =>
+            f.id === frame.id ? { ...f, layers: result.layers } : f,
+          );
+        if (frameCells(frames, r.width, r.height) > 65536)
+          throw new Error("Animation pixel budget reached.");
+        update(
+          withFrames(
+            {
+              ...r,
+              revision: r.revision + 1,
+              layersRevision: r.layersRevision + 1,
+            },
+            frames,
+          ),
+        );
         focus = result.focusLayerId;
       } else {
         const result = await api<{ room: RoomData; focusLayerId: string }>(
@@ -530,15 +655,14 @@ export function useRoom(roomId: number, isDemo: boolean) {
             ...action,
             operationId: crypto.randomUUID(),
             expectedRevision: r.layersRevision,
+            frameId: frame.id,
           },
         );
         update(result.room);
         focus = result.focusLayerId;
       }
-      if (current.current?.layers.some((l) => l.id === focus)) {
-        selected.current = focus;
-        setActiveLayerId(focus);
-      }
+      if (routeId.current === r.id && selectedFrame.current === frame.id)
+        focusFrame(frame.id, focus);
     } catch (e) {
       notify((e as Error).message);
       if (!isDemo) await resync().catch(() => setConnection("offline"));
@@ -559,11 +683,56 @@ export function useRoom(roomId: number, isDemo: boolean) {
     try {
       update(
         await api<RoomData>(`/rooms/${roomId}/project`, "POST", {
-          ...project,
+          ...projectFile(project),
           expectedRevision: r.revision,
         }),
       );
       notify("Project opened. The previous layers are saved in a checkpoint.");
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  }
+  async function editFrames(action: FrameAction): Promise<boolean> {
+    const r = current.current;
+    if (!r || busy.current) return false;
+    busy.current = true;
+    setPending(true);
+    try {
+      let focus: string;
+      if (isDemo) {
+        const result = changeFrames(r.frames, action, r.width, r.height);
+        update(
+          withFrames(
+            {
+              ...r,
+              revision: r.revision + 1,
+              layersRevision: r.layersRevision + 1,
+            },
+            result.frames,
+          ),
+        );
+        focus = result.focusFrameId;
+      } else {
+        const result = await api<{ room: RoomData; focusFrameId: string }>(
+          `/rooms/${roomId}/frames`,
+          "POST",
+          {
+            ...action,
+            operationId: crypto.randomUUID(),
+            expectedRevision: r.layersRevision,
+          },
+        );
+        if (routeId.current !== r.id) return false;
+        update(result.room);
+        focus = result.focusFrameId;
+      }
+      focusFrame(focus);
+      return true;
+    } catch (e) {
+      notify((e as Error).message);
+      if (!isDemo) await resync().catch(() => setConnection("offline"));
+      return false;
     } finally {
       busy.current = false;
       setPending(false);
@@ -574,8 +743,25 @@ export function useRoom(roomId: number, isDemo: boolean) {
     setConnection("connecting");
     socket.current?.connect();
   }
+  const visibleRoom = useMemo(() => {
+    if (!room) return null;
+    const frame =
+      room.frames.find((f) => f.id === activeFrameId) || room.frames[0];
+    return {
+      ...room,
+      activeFrameId: frame.id,
+      layers: frame.layers,
+      state: composite(frame.layers, room.width * room.height),
+      layerLimit: availableLayerLimit(
+        room.frames,
+        frame,
+        room.width,
+        room.height,
+      ),
+    };
+  }, [room, activeFrameId]);
   return {
-    room,
+    room: visibleRoom,
     connection,
     error,
     pending,
@@ -595,5 +781,8 @@ export function useRoom(roomId: number, isDemo: boolean) {
     selectLayer,
     editLayers,
     replaceProject,
+    activeFrameId,
+    selectFrame,
+    editFrames,
   };
 }

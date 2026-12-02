@@ -403,7 +403,7 @@ export default function RoomDialog({
                       await api(
                         `/rooms/${room.id}/snapshots/${s.id}/restore`,
                         "POST",
-                        { expectedRevision: room.revision },
+                        { expectedRevision: room.revision, projectVersion: 3 },
                       );
                       notify("Checkpoint restored.");
                       onClose();
@@ -465,6 +465,8 @@ export default function RoomDialog({
               ["Ctrl or ⌘ + Z", "Undo your last action"],
               ["Ctrl or ⌘ + Shift + Z", "Redo"],
               ["Ctrl or ⌘ + S", "Download the project"],
+              [", / .", "Previous / next frame"],
+              ["Space", "Play / pause animation"],
               ["[ / ]", "Smaller / larger brush"],
               ["Delete", "Clear selected pixels"],
               ["Escape", "Deselect"],

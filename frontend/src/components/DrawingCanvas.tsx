@@ -22,10 +22,11 @@ type Props = {
   mirrorX: boolean;
   mirrorY: boolean;
   grid: boolean;
+  onion: Pixel[] | null;
   canEdit: boolean;
   selection: Rect | null;
   setSelection: (r: Rect | null) => void;
-  commit: (p: Change[], layerId?: string) => Promise<void>;
+  commit: (p: Change[], layerId?: string, frameId?: string) => Promise<void>;
   pick: (c: string) => void;
   cursor: (x: number, y: number) => void;
   cursors: Record<string, Cursor>;
@@ -40,6 +41,7 @@ type Gesture = {
   pixels: Map<number, Pixel>;
   selection: Rect | null;
   layerId: string;
+  frameId: string;
 };
 export default function DrawingCanvas(p: Props) {
   const stage = useRef<HTMLDivElement>(null),
@@ -75,28 +77,44 @@ export default function DrawingCanvas(p: Props) {
     const ctx = canvas.current?.getContext("2d");
     if (!ctx) return;
     const image = ctx.createImageData(p.room.width, p.room.height);
-    const layers = draft.size
-      ? p.room.layers.map((l) =>
-          l.id === p.layer.id
-            ? {
-                ...l,
-                state: l.state.map((c, i) =>
-                  draft.has(i) ? draft.get(i)! : c,
-                ),
-              }
-            : l,
-        )
-      : p.room.layers;
+    const layers =
+      draft.size &&
+      gesture.current?.frameId === p.room.activeFrameId &&
+      gesture.current.layerId === p.layer.id
+        ? p.room.layers.map((l) =>
+            l.id === p.layer.id
+              ? {
+                  ...l,
+                  state: l.state.map((c, i) =>
+                    draft.has(i) ? draft.get(i)! : c,
+                  ),
+                }
+              : l,
+          )
+        : p.room.layers;
     composite(layers, p.room.width * p.room.height).forEach((c, i) => {
       if (c) {
         image.data[i * 4] = parseInt(c.slice(1, 3), 16);
         image.data[i * 4 + 1] = parseInt(c.slice(3, 5), 16);
         image.data[i * 4 + 2] = parseInt(c.slice(5, 7), 16);
         image.data[i * 4 + 3] = 255;
+      } else if (p.onion?.[i]) {
+        image.data[i * 4] = 255;
+        image.data[i * 4 + 1] = 110;
+        image.data[i * 4 + 2] = 160;
+        image.data[i * 4 + 3] = 85;
       }
     });
     ctx.putImageData(image, 0, 0);
-  }, [p.room.layers, p.room.width, p.room.height, p.layer.id, draft]);
+  }, [
+    p.room.layers,
+    p.room.width,
+    p.room.height,
+    p.room.activeFrameId,
+    p.layer.id,
+    p.onion,
+    draft,
+  ]);
   function logical(clientX: number, clientY: number, clamp = false) {
     const r = canvas.current!.getBoundingClientRect();
     let x = Math.floor(((clientX - r.left) / r.width) * p.room.width),
@@ -165,6 +183,7 @@ export default function DrawingCanvas(p: Props) {
         pixels: new Map(),
         selection: p.selection,
         layerId: p.layer.id,
+        frameId: p.room.activeFrameId,
       };
     if (p.tool === "pan" || e.button === 1 || e.altKey) {
       g.type = "pan";
@@ -188,6 +207,8 @@ export default function DrawingCanvas(p: Props) {
       const pixels = flood(g.base, p.room.width, p.room.height, point, p.color);
       void p.commit(
         pixels.map((i) => ({ i, color: p.color, expected: g.base[i] })),
+        g.layerId,
+        g.frameId,
       );
       return;
     }
@@ -229,7 +250,11 @@ export default function DrawingCanvas(p: Props) {
       });
       return;
     }
-    if (!p.canEdit || g.layerId !== p.layer.id) {
+    if (
+      !p.canEdit ||
+      g.layerId !== p.layer.id ||
+      g.frameId !== p.room.activeFrameId
+    ) {
       gesture.current = null;
       setDraft(new Map());
       return;
@@ -269,6 +294,7 @@ export default function DrawingCanvas(p: Props) {
       !g ||
       !p.canEdit ||
       g.layerId !== p.layer.id ||
+      g.frameId !== p.room.activeFrameId ||
       !["draw", "move"].includes(g.type)
     ) {
       setDraft(new Map());
@@ -277,7 +303,7 @@ export default function DrawingCanvas(p: Props) {
     const changes = [...g.pixels]
       .filter(([i, c]) => c !== g.base[i])
       .map(([i, color]) => ({ i, color, expected: g.base[i] }));
-    await p.commit(changes, g.layerId);
+    await p.commit(changes, g.layerId, g.frameId);
     setDraft(new Map());
     if (g.type === "move") p.setSelection(null);
   }
@@ -345,16 +371,18 @@ export default function DrawingCanvas(p: Props) {
             }}
           />
         )}
-        {Object.values(p.cursors).map((c) => (
-          <div
-            key={c.id}
-            className="live-cursor"
-            style={{ left: (c.x + 0.5) * zoom, top: (c.y + 0.5) * zoom }}
-          >
-            <MousePointer2 size={16} fill="currentColor" />
-            <span>{c.username}</span>
-          </div>
-        ))}
+        {Object.values(p.cursors)
+          .filter((c) => (c.frameId || "base") === p.room.activeFrameId)
+          .map((c) => (
+            <div
+              key={c.id}
+              className="live-cursor"
+              style={{ left: (c.x + 0.5) * zoom, top: (c.y + 0.5) * zoom }}
+            >
+              <MousePointer2 size={16} fill="currentColor" />
+              <span>{c.username}</span>
+            </div>
+          ))}
       </div>
       <div
         className="zoom-controls"

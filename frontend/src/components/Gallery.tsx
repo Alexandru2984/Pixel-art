@@ -15,7 +15,7 @@ import {
   MousePointer2,
 } from "lucide-react";
 import { api } from "../api";
-import { parseProject, sampleArt } from "../editor";
+import { parseProject, sampleArt, projectFile } from "../editor";
 import { useApp, readLocal, writeLocal } from "../state";
 import { Empty, Modal } from "./UI";
 export type RoomMeta = {
@@ -31,6 +31,7 @@ export type RoomMeta = {
   updatedAt: string;
   owner: string;
   role?: "owner" | "editor" | "viewer";
+  frameCount?: number;
 };
 type Listing = {
   rooms: RoomMeta[];
@@ -149,7 +150,7 @@ export default function Gallery() {
         throw new Error("Choose a project smaller than 1 MB.");
       const p = parseProject(JSON.parse(await file.text()));
       const r = await api<RoomMeta>("/import", "POST", {
-        ...p,
+        ...projectFile(p),
         visibility: "private",
         collaboration: "invite",
       });

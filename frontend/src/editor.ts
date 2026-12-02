@@ -29,16 +29,31 @@ export type LayerAction = {
   direction?: 1 | -1;
 };
 export type Project = {
-  format: "pixel-art-v1" | "pixel-art-v2";
+  format: "pixel-art-v1" | "pixel-art-v2" | "pixel-art-v3";
   name: string;
   width: number;
   height: number;
   state: Pixel[];
   layers?: Layer[];
+  frames?: Frame[];
 };
-export type LayerProject = Project & {
-  format: "pixel-art-v2";
+export type Frame = {
+  id: string;
+  name: string;
+  duration: number;
   layers: Layer[];
+};
+export type FrameAction = {
+  action: "add" | "duplicate" | "settings" | "move" | "delete";
+  frameId: string;
+  name?: string;
+  duration?: number;
+  direction?: 1 | -1;
+};
+export type AnimationProject = Project & {
+  format: "pixel-art-v3";
+  layers: Layer[];
+  frames: Frame[];
 };
 const validLayerName = (name: unknown): name is string =>
   typeof name === "string" &&
@@ -64,6 +79,168 @@ export function baseLayer(state: Pixel[]): Layer {
     visible: true,
     locked: false,
     state: state.slice(),
+  };
+}
+export const baseFrame = (layers: Layer[]): Frame => ({
+  id: "base",
+  name: "Frame 1",
+  duration: 125,
+  layers,
+});
+export const frameCells = (frames: Frame[], width: number, height: number) =>
+  frames.reduce((n, f) => n + f.layers.length * width * height, 0);
+export function availableLayerLimit(
+  frames: Frame[],
+  frame: Frame,
+  width: number,
+  height: number,
+) {
+  return Math.min(
+    layerLimit(width, height),
+    frame.layers.length +
+      Math.floor(
+        (65536 - frameCells(frames, width, height)) / (width * height),
+      ),
+  );
+}
+export function changeFrames(
+  frames: Frame[],
+  action: FrameAction,
+  width: number,
+  height: number,
+): { frames: Frame[]; focusFrameId: string } {
+  const next = frames.map((f) => ({
+    ...f,
+    layers: f.layers.map((l) => ({ ...l, state: l.state.slice() })),
+  }));
+  const index = next.findIndex((f) => f.id === action.frameId);
+  if (index < 0) throw new Error("Frame no longer exists.");
+  const frame = next[index];
+  let focusFrameId = frame.id;
+  if (action.action === "add" || action.action === "duplicate") {
+    if (next.length >= 16) throw new Error("Animation frame limit reached.");
+    const layers =
+      action.action === "duplicate"
+        ? frame.layers.map((l) => ({ ...l, state: l.state.slice() }))
+        : [baseLayer(Array(width * height).fill(null))];
+    if (
+      frameCells(next, width, height) + layers.length * width * height >
+      65536
+    )
+      throw new Error("Animation pixel budget reached.");
+    const created = {
+      id: crypto.randomUUID(),
+      name: "Frame " + (next.length + 1),
+      duration: frame.duration,
+      layers,
+    };
+    next.splice(index + 1, 0, created);
+    focusFrameId = created.id;
+  } else if (action.action === "settings") {
+    if (
+      !validLayerName(action.name) ||
+      !Number.isInteger(action.duration) ||
+      action.duration! < 40 ||
+      action.duration! > 2000
+    )
+      throw new Error(
+        "Use a frame name and a duration between 40 and 2000 ms.",
+      );
+    frame.name = action.name.trim();
+    frame.duration = action.duration!;
+  } else if (action.action === "move") {
+    if (action.direction !== 1 && action.direction !== -1)
+      throw new Error("Invalid frame direction.");
+    const destination = action.direction === 1 ? index + 1 : index - 1;
+    if (destination < 0 || destination >= next.length)
+      throw new Error("Frame is already at the edge.");
+    [next[index], next[destination]] = [next[destination], next[index]];
+  } else if (action.action === "delete") {
+    if (next.length === 1) throw new Error("Keep at least one frame.");
+    next.splice(index, 1);
+    focusFrameId = next[Math.min(index, next.length - 1)].id;
+  }
+  return { frames: next, focusFrameId };
+}
+export function projectFile(p: {
+  name: string;
+  width: number;
+  height: number;
+  state: Pixel[];
+  layers?: Layer[];
+  frames?: Frame[];
+}): Project & { frames: Frame[] } {
+  const frames = p.frames || [baseFrame(p.layers || [baseLayer(p.state)])];
+  return {
+    format: "pixel-art-v3",
+    name: p.name,
+    width: p.width,
+    height: p.height,
+    state: composite(frames[0].layers, p.width * p.height),
+    frames: frames.map((f) => ({
+      id: f.id,
+      name: f.name,
+      duration: f.duration,
+      layers: f.layers.map((l) => ({
+        id: l.id,
+        name: l.name,
+        visible: l.visible,
+        locked: l.locked,
+        state: l.state,
+      })),
+    })),
+  };
+}
+export function sheetLayout(
+  frames: Frame[],
+  width: number,
+  height: number,
+  columns: number,
+  scale: number,
+) {
+  if (
+    !frames.length ||
+    frames.length > 16 ||
+    !Number.isInteger(width) ||
+    !Number.isInteger(height) ||
+    width < 16 ||
+    width > 128 ||
+    height < 16 ||
+    height > 128
+  )
+    throw new Error("Invalid animation dimensions.");
+  if (
+    !Number.isInteger(columns) ||
+    columns < 1 ||
+    columns > frames.length ||
+    !Number.isInteger(scale) ||
+    scale < 1 ||
+    scale > 8
+  )
+    throw new Error(
+      "Choose valid sprite sheet columns and a scale from 1 to 8.",
+    );
+  const w = width * columns * scale,
+    h = height * Math.ceil(frames.length / columns) * scale;
+  if (w > 4096 || h > 4096 || w * h > 4194304)
+    throw new Error(
+      "This sheet is too large. Reduce its scale or change the column count.",
+    );
+  return {
+    format: "pixel-art-spritesheet-v1",
+    width: w,
+    height: h,
+    scale,
+    loop: true,
+    frames: frames.map((f, i) => ({
+      id: f.id,
+      name: f.name,
+      x: (i % columns) * width * scale,
+      y: Math.floor(i / columns) * height * scale,
+      width: width * scale,
+      height: height * scale,
+      duration: f.duration,
+    })),
   };
 }
 export function changeLayers(
@@ -367,12 +544,14 @@ export function transform(
     color !== state[i] ? [{ i, color, expected: state[i] }] : [],
   );
 }
-export function parseProject(data: unknown): LayerProject {
+export function parseProject(data: unknown): AnimationProject {
   if (!data || typeof data !== "object")
     throw new Error("Choose a Pixel Art project file.");
   const p = data as Partial<Project>;
   if (
-    !["pixel-art-v1", "pixel-art-v2"].includes(p.format || "") ||
+    !["pixel-art-v1", "pixel-art-v2", "pixel-art-v3"].includes(
+      p.format || "",
+    ) ||
     !Number.isInteger(p.width) ||
     !Number.isInteger(p.height) ||
     p.width! < 16 ||
@@ -397,17 +576,16 @@ export function parseProject(data: unknown): LayerProject {
       return c.toLowerCase();
     });
   };
-  const flat = normalize(p.state),
-    seen = new Set<string>();
-  let layers = [baseLayer(flat)];
-  if (p.format === "pixel-art-v2") {
+  const flat = normalize(p.state);
+  const normalizeStack = (raw: unknown): Layer[] => {
+    const seen = new Set<string>();
     if (
-      !Array.isArray(p.layers) ||
-      !p.layers.length ||
-      p.layers.length > layerLimit(p.width!, p.height!)
+      !Array.isArray(raw) ||
+      !raw.length ||
+      raw.length > layerLimit(p.width!, p.height!)
     )
       throw new Error("Project layer count is invalid.");
-    layers = p.layers.map((l) => {
+    return raw.map((l: Layer) => {
       if (
         !l ||
         typeof l.id !== "string" ||
@@ -427,16 +605,57 @@ export function parseProject(data: unknown): LayerProject {
         state: normalize(l.state),
       };
     });
-    if (composite(layers, flat.length).some((c, i) => c !== flat[i]))
-      throw new Error("Project image does not match its layers.");
+  };
+  let frames: Frame[];
+  if (p.format === "pixel-art-v3") {
+    if (
+      !Array.isArray(p.frames) ||
+      !p.frames.length ||
+      p.frames.length > 16 ||
+      !p.frames.every((f) => f && Array.isArray(f.layers)) ||
+      frameCells(p.frames, p.width!, p.height!) > 65536
+    )
+      throw new Error("Animation frame count or pixel budget is invalid.");
+    const seen = new Set<string>();
+    frames = p.frames.map((f) => {
+      if (
+        typeof f.id !== "string" ||
+        (f.id !== "base" && !/^[a-f0-9-]{36}$/.test(f.id)) ||
+        seen.has(f.id) ||
+        !validLayerName(f.name) ||
+        !Number.isInteger(f.duration) ||
+        f.duration < 40 ||
+        f.duration > 2000
+      )
+        throw new Error("Animation frame settings are invalid.");
+      seen.add(f.id);
+      return {
+        id: f.id,
+        name: f.name.trim(),
+        duration: f.duration,
+        layers: normalizeStack(f.layers),
+      };
+    });
+  } else {
+    frames = [
+      baseFrame(
+        p.format === "pixel-art-v2"
+          ? normalizeStack(p.layers)
+          : [baseLayer(flat)],
+      ),
+    ];
   }
+  const layers = frames[0].layers;
+  if (composite(layers, flat.length).some((c, i) => c !== flat[i]))
+    throw new Error("Project image does not match its first frame.");
   return {
-    format: "pixel-art-v2",
+    format: "pixel-art-v3",
     name: typeof p.name === "string" ? p.name.slice(0, 60) : "Imported artwork",
     width: p.width!,
     height: p.height!,
     state: flat,
     layers,
+    frames,
   };
 }
 export function sampleArt(width = 32, height = 32, variant = 0): Pixel[] {

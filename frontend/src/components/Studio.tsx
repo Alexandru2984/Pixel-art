@@ -35,11 +35,19 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { api, download } from "../api";
 import { useApp, readLocal, writeLocal } from "../state";
-import { PALETTES, parseProject, transform } from "../editor";
+import {
+  PALETTES,
+  parseProject,
+  transform,
+  projectFile,
+  composite,
+  sheetLayout,
+} from "../editor";
 import type { Change, Pixel, Project, Rect, Tool } from "../editor";
 import { useRoom } from "../useRoom";
 import DrawingCanvas from "./DrawingCanvas";
 import LayerPanel from "./LayerPanel";
+import AnimationTimeline from "./AnimationTimeline";
 import RoomDialog from "./RoomDialog";
 import type { DialogMode } from "./RoomDialog";
 import { Logo, IconButton, ThemeButton, Modal } from "./UI";
@@ -76,7 +84,12 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
     [dialog, setDialog] = useState<DialogMode | null>(null),
     [exporting, setExporting] = useState(false),
     [exportScale, setExportScale] = useState(4),
-    [exportScope, setExportScope] = useState<"canvas" | "layer">("canvas"),
+    [exportScope, setExportScope] = useState<"canvas" | "layer" | "sheet">(
+      "canvas",
+    ),
+    [exportColumns, setExportColumns] = useState(4),
+    [playing, setPlaying] = useState(false),
+    [onion, setOnion] = useState(false),
     [pendingImport, setPendingImport] = useState<Project | null>(null),
     [chat, setChat] = useState(""),
     [saving, setSaving] = useState(false);
@@ -98,7 +111,7 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
   const canManage = roomEditable && r?.role === "owner";
   useEffect(() => {
     setSelection(null);
-  }, [state.activeLayerId]);
+  }, [state.activeLayerId, state.activeFrameId]);
   const signIn =
     "/auth?next=" +
     encodeURIComponent(demo ? "/demo" : location.pathname) +
@@ -110,14 +123,7 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
   }
   function project(): Project {
     const room = canvasState.current!;
-    return {
-      format: "pixel-art-v2",
-      name: room.name,
-      width: room.width,
-      height: room.height,
-      state: room.state,
-      layers: room.layers,
-    };
+    return projectFile(room);
   }
   function exportProject() {
     if (!r) return;
@@ -129,6 +135,41 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
   }
   function exportPng() {
     if (!r) return;
+    if (exportScope === "sheet") {
+      try {
+        const layout = sheetLayout(
+            r.frames,
+            r.width,
+            r.height,
+            Math.min(exportColumns, r.frames.length),
+            Math.min(exportScale, 8),
+          ),
+          canvas = document.createElement("canvas");
+        canvas.width = layout.width;
+        canvas.height = layout.height;
+        const ctx = canvas.getContext("2d")!;
+        r.frames.forEach((f, index) => {
+          const tile = layout.frames[index];
+          composite(f.layers, r.width * r.height).forEach((c, i) => {
+            if (!c) return;
+            ctx.fillStyle = c;
+            ctx.fillRect(
+              tile.x + (i % r.width) * layout.scale,
+              tile.y + Math.floor(i / r.width) * layout.scale,
+              layout.scale,
+              layout.scale,
+            );
+          });
+        });
+        canvas.toBlob((blob) => {
+          if (blob) download(blob, "pixel-art-" + r.id + ".sprites.png");
+          else notify("Could not export this image.");
+        });
+      } catch (e) {
+        notify((e as Error).message);
+      }
+      return;
+    }
     const canvas = document.createElement("canvas");
     canvas.width = r.width * exportScale;
     canvas.height = r.height * exportScale;
@@ -148,6 +189,32 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
       if (blob) download(blob, "pixel-art-" + r.id + ".png");
       else notify("Could not export this image.");
     });
+  }
+  function exportTiming() {
+    if (!r) return;
+    try {
+      download(
+        new Blob(
+          [
+            JSON.stringify(
+              sheetLayout(
+                r.frames,
+                r.width,
+                r.height,
+                Math.min(exportColumns, r.frames.length),
+                Math.min(exportScale, 8),
+              ),
+              null,
+              2,
+            ),
+          ],
+          { type: "application/json" },
+        ),
+        "pixel-art-" + r.id + ".sprites.json",
+      );
+    } catch (e) {
+      notify((e as Error).message);
+    }
   }
   async function importFile(selected?: File) {
     if (!selected || !r || (!canEdit && !canManage)) return;
@@ -170,7 +237,7 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
           setPendingImport(p);
           return;
         }
-        if (p.layers.length > 1)
+        if (p.layers.length > 1 || p.frames.length > 1)
           throw new Error(
             "Only the owner can import all layers. Import a PNG onto your active layer instead.",
           );
@@ -220,6 +287,8 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
             ? [{ i, color: c, expected: activeLayer!.state[i] }]
             : [],
         ),
+        activeLayer!.id,
+        r.activeFrameId,
       );
       setSelection(null);
     } catch (e) {
@@ -296,6 +365,28 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
         e.preventDefault();
         exportProject();
         return;
+      }
+      if (!e.ctrlKey && !e.metaKey && r) {
+        if (key === "," || key === ".") {
+          const index = r.frames.findIndex((f) => f.id === r.activeFrameId),
+            next =
+              r.frames[
+                (index + (key === "." ? 1 : r.frames.length - 1)) %
+                  r.frames.length
+              ];
+          state.selectFrame(next.id);
+          e.preventDefault();
+          return;
+        }
+        if (
+          key === " " &&
+          r.frames.length > 1 &&
+          !(e.target as HTMLElement).closest("button,a")
+        ) {
+          setPlaying((v) => !v);
+          e.preventDefault();
+          return;
+        }
       }
       if (!canEdit) return;
       if ((e.ctrlKey || e.metaKey) && key === "a") {
@@ -646,6 +737,19 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
             mirrorX={mirrorX}
             mirrorY={mirrorY}
             grid={grid}
+            onion={
+              onion && r.frames.length > 1
+                ? composite(
+                    r.frames[
+                      (r.frames.findIndex((f) => f.id === r.activeFrameId) +
+                        r.frames.length -
+                        1) %
+                        r.frames.length
+                    ].layers,
+                    r.width * r.height,
+                  )
+                : null
+            }
             canEdit={canEdit}
             selection={selection}
             setSelection={setSelection}
@@ -653,6 +757,18 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
             pick={chooseColor}
             cursor={state.cursor}
             cursors={state.cursors}
+          />
+          <AnimationTimeline
+            room={r}
+            select={state.selectFrame}
+            action={state.editFrames}
+            canManage={!!canManage}
+            busy={state.pending}
+            demo={demo}
+            playing={playing && r.frames.length > 1}
+            setPlaying={setPlaying}
+            onion={onion}
+            setOnion={setOnion}
           />
         </div>
         <aside
@@ -991,13 +1107,14 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
                 aria-label="PNG content"
                 value={exportScope}
                 onChange={(e) =>
-                  setExportScope(e.target.value as "canvas" | "layer")
+                  setExportScope(e.target.value as "canvas" | "layer" | "sheet")
                 }
               >
-                <option value="canvas">Visible canvas</option>
+                <option value="canvas">Current frame · visible layers</option>
                 <option value="layer">
                   Active layer · {activeLayer!.name}
                 </option>
+                <option value="sheet">Sprite sheet · all frames</option>
               </select>
             </label>
             <label>
@@ -1007,22 +1124,47 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
                 value={exportScale}
                 onChange={(e) => setExportScale(Number(e.target.value))}
               >
-                {[1, 2, 4, 8, 16].map((x) => (
+                {(exportScope === "sheet"
+                  ? [1, 2, 4, 8]
+                  : [1, 2, 4, 8, 16]
+                ).map((x) => (
                   <option key={x} value={x}>
                     {x}× · {r.width * x} × {r.height * x} px
                   </option>
                 ))}
               </select>
             </label>
+            {exportScope === "sheet" && (
+              <label>
+                Sheet columns
+                <select
+                  aria-label="Sheet columns"
+                  value={Math.min(exportColumns, r.frames.length)}
+                  onChange={(e) => setExportColumns(Number(e.target.value))}
+                >
+                  {r.frames.map((_, i) => (
+                    <option key={i} value={i + 1}>
+                      {i + 1} column{i ? "s" : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <button className="button primary" onClick={exportPng}>
               <Download size={17} /> Download PNG
             </button>
+            {exportScope === "sheet" && (
+              <button className="button secondary" onClick={exportTiming}>
+                Download timing map
+              </button>
+            )}
             <button className="button secondary" onClick={exportProject}>
               <Save size={17} /> Download editable project
             </button>
             <p className="small muted">
               Transparent pixels stay transparent. Projects include artwork and
-              every layer, with no account or invitation details.
+              every frame and layer, with no account or invitation details.
+              Onion skin is an editing guide and is never exported.
             </p>
           </div>
         </Modal>

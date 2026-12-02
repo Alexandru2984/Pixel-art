@@ -141,10 +141,10 @@ test("local layers keep independent pixels, history, order and editable download
     .getByRole("button", { name: "Download editable project", exact: true })
     .click();
   const file = await projectFile(await exported);
-  expect(file.format).toBe("pixel-art-v2");
-  expect(file.layers).toHaveLength(2);
-  expect(file.layers[0].state[0]).toBeNull();
-  expect(file.layers[1].state[0]).toBe("#ff6f61");
+  expect(file.format).toBe("pixel-art-v3");
+  expect(file.frames[0].layers).toHaveLength(2);
+  expect(file.frames[0].layers[0].state[0]).toBeNull();
+  expect(file.frames[0].layers[1].state[0]).toBe("#ff6f61");
   await page.reload();
   await expect.poll(() => pixel(page)).toEqual([255, 111, 97, 255]);
   await page.getByRole("button", { name: "Open layers", exact: true }).click();
