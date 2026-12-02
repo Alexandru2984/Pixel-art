@@ -37,14 +37,18 @@ class OffsiteTests(unittest.TestCase):
             db.executescript('''
               PRAGMA foreign_keys=ON;
               CREATE TABLE users(id INTEGER PRIMARY KEY,username TEXT,password_hash TEXT);
-              CREATE TABLE rooms(id INTEGER PRIMARY KEY,owner_id INTEGER REFERENCES users(id),state_json TEXT);
+              CREATE TABLE rooms(id INTEGER PRIMARY KEY,owner_id INTEGER REFERENCES users(id),state_json TEXT,width INTEGER DEFAULT 16,height INTEGER DEFAULT 16,layers_json TEXT);
               CREATE TABLE sessions(token_hash TEXT,user_id INTEGER REFERENCES users(id));
               CREATE TABLE invites(token_hash TEXT,room_id INTEGER REFERENCES rooms(id));
               INSERT INTO users VALUES(1,'synthetic_artist','synthetic-password-hash');
-              INSERT INTO rooms VALUES(1,1,'["#abcdef",null]');
+              INSERT INTO rooms(id,owner_id,state_json) VALUES(1,1,'["#abcdef",null]');
               INSERT INTO sessions VALUES('synthetic-session-hash',1);
               INSERT INTO invites VALUES('synthetic-invite-hash',1);
             ''')
+            hidden = [{'id': 'base', 'name': 'Hidden artwork', 'visible': False, 'locked': True, 'state': ['#abcdef'] + [None] * 255, 'versions': [0] * 256}]
+            db.execute('UPDATE rooms SET state_json=?,layers_json=?', (json.dumps([None] * 256), json.dumps(hidden)))
+            db.execute('PRAGMA user_version=2')
+            db.commit()
         self.original = O.digest(self.latest)
 
     def upload(self, runner=None):
@@ -74,6 +78,9 @@ class OffsiteTests(unittest.TestCase):
             if rehearse:
                 with closing(sqlite3.connect(file)) as db:
                     rehearsals.append((db.execute('SELECT count(*) FROM sessions').fetchone()[0], db.execute('SELECT count(*) FROM invites').fetchone()[0]))
+                    hidden = json.loads(db.execute('SELECT layers_json FROM rooms').fetchone()[0])
+                    self.assertFalse(hidden[0]['visible'])
+                    self.assertEqual(hidden[0]['state'][0], '#abcdef')
             return result
         with mock.patch.object(O, 'inspect_database', side_effect=verify), mock.patch.dict(os.environ, {'RCLONE_CRYPT_NO_DATA_ENCRYPTION': 'true'}):
             status = self.upload()

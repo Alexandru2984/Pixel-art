@@ -1,4 +1,4 @@
-# Pixel Art Studio
+# Pixel Art Studio 2.1
 
 A complete browser workspace for collaborative pixel art, hosted at
 **https://pixelart.micutu.com**. React/TypeScript, Canvas 2D, Express, Socket.IO and
@@ -10,9 +10,12 @@ SQLite. Node 24 is required. No paid API or external image service is needed.
 - Pencil/eraser with continuous strokes and five sizes; fill, eyedropper, line,
   outlined/filled rectangle and ellipse, horizontal/vertical mirror drawing.
 - Marquee selections, move, flip, 90-degree rotation, select-all and deletion.
+- Separate backgrounds, sketches and details with up to eight layers: duplicate,
+  rename, reorder, hide and lock. Large canvases support four layers at 128×128.
 - Mouse, touch and stylus input; two-finger pinch, zoom, fit and pan; pixel grid.
 - Four palettes, custom/recent colors, keyboard shortcuts and light/dark themes.
-- Import PNG or a validated editable project; export transparent PNG at 1–16×
+- Import PNG or a validated v1/v2 editable project; export the visible canvas or
+  active layer as transparent PNG at 1–16×
   or a credential-free `.pixel.json` project. Canvas sizes: 16–128 per dimension.
 
 ## Together
@@ -24,8 +27,13 @@ SQLite. Node 24 is required. No paid API or external image service is needed.
 - Live presence, cursors and bounded ephemeral chat with server-verified names.
 - Durable, ordered operations broadcast to every participant, including the sender.
   Undo/redo preserve newer contributions; stale conditional pixels are skipped.
+- Room owners manage layer structure; editors paint visible, unlocked layers.
+  Hidden layers remain accessible to people who can view the room. Private room
+  access is the privacy boundary. Editable exports and remixes preserve all layers.
 - Named recovery checkpoints (up to eight per room), reload/reconnect recovery and
   explicit connection/saving feedback. Editing pauses while disconnected.
+- Automatic recovery checkpoints precede layer deletion, project replacement and
+  full checkpoint restore. Restoring a project clears pixel undo histories safely.
 
 ## Security and operations
 
@@ -79,6 +87,7 @@ npm --prefix frontend test
 npm --prefix frontend run lint
 npm --prefix frontend run format:check
 python3 -B ops/test_operations.py
+python3 -B ops/test_offsite.py
 npm --prefix frontend run build -- --outDir ../.preview-dist --emptyOutDir
 # First-time browser installation only:
 (cd frontend && npx playwright install chromium)
@@ -97,14 +106,15 @@ it has no production deploy credentials.
 
 HTTP JSON is under `/api`: `session`, `register`, `login`, `logout`, `logout-all`,
 `account/password`, `rooms`, `import`, and room-specific `members`, `invites`,
-`join`, `snapshots`, `fork` and `preview.svg` endpoints. Mutations require the
+`join`, `snapshots`, `fork`, `layers`, `project` and `preview.svg` endpoints. Mutations require the
 session's `X-CSRF-Token` and the configured public Origin. Gallery results contain
-metadata; authorized room reads contain a flat array of hex RGB colors or null.
+metadata; authorized room reads contain the visible composite and each layer's
+pixels/settings, `layersRevision`, `historyEpoch` and the canvas-specific layer limit.
 
 Socket connections use the same cookie and CSRF handshake. `join_room` accepts
-`{roomId}`. `paint` accepts `{roomId, operationId, pixels:[{i,color,expected?}]}`;
+`{roomId}`. `paint` accepts `{roomId, layerId, operationId, pixels:[{i,color,expected?}]}`;
 indices are integers and UUID operation IDs make retries idempotent while retained.
-`history` accepts `{roomId,operationId,target}`. `cursor` and `chat` are bounded.
+`history` accepts `{roomId,layerId,operationId,target}`. `cursor` and `chat` are bounded.
 Every event requires acknowledgement and returns `{ok,...}` or `{ok:false,error}`.
 Clients receive `room_state`, `painted`, `presence`, `cursor`, `chat_history`,
 `chat_message` and `room_removed`. A reconnect always loads authoritative state.
@@ -113,3 +123,5 @@ Retention: up to 200 operations / 2 MiB per room, eight snapshots, 40 owned room
 per account, 500 rooms per installation, 48 participants per room, 128 socket
 clients globally and 12 per source address. These are deliberate single-VPS
 budgets. More capacity requires measurement and a reviewed persistence design.
+Layers share a 65,536-pixel budget per room; HTTP JSON is limited to 1 MiB and
+editable project files to 1 MB. See the [layer contract](docs/LAYERS.md).

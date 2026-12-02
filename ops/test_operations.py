@@ -10,10 +10,58 @@ import subprocess
 import tempfile
 import time
 import unittest
+from release_policy import assert_compatible, protected_signature
 
 REPO = Path(__file__).resolve().parents[1]
 
 class RecoveryTests(unittest.TestCase):
+    def test_release_policy_refuses_database_downgrades(self):
+        with tempfile.TemporaryDirectory(prefix='pixel-schema-policy-') as name:
+            directory = Path(name)
+            database, manifest = directory / 'schema.sqlite', directory / 'release.json'
+            with sqlite3.connect(database) as db:
+                db.execute('PRAGMA user_version=2')
+            manifest.write_text(json.dumps({'schema': 1}))
+            with self.assertRaisesRegex(RuntimeError, 'downgrade'):
+                assert_compatible(manifest, database)
+            manifest.write_text(json.dumps({'schema': 2}))
+            assert_compatible(manifest, database)
+            manifest.write_text(json.dumps({'schema': True}))
+            with self.assertRaises(RuntimeError):
+                assert_compatible(manifest, database)
+
+    def test_protected_signature_covers_room_permissions_and_hidden_pixels(self):
+        with tempfile.TemporaryDirectory(prefix='pixel-protected-') as name:
+            database = Path(name) / 'data.sqlite'
+            with sqlite3.connect(database) as db:
+                db.executescript("CREATE TABLE users(id INTEGER,username TEXT,password_hash TEXT); CREATE TABLE rooms(id INTEGER,visibility TEXT,state_json TEXT,layers_json TEXT); INSERT INTO users VALUES(1,'synthetic','protected hash'); INSERT INTO rooms VALUES(1,'private','[null]','hidden layer pixels');")
+            before = protected_signature(database)
+            with sqlite3.connect(database) as db:
+                db.execute('ALTER TABLE rooms ADD COLUMN new_setting INTEGER DEFAULT 0')
+            self.assertEqual(protected_signature(database, before['columns']), before)
+            with sqlite3.connect(database) as db:
+                db.execute("UPDATE rooms SET visibility='public'")
+            self.assertNotEqual(protected_signature(database, before['columns']), before)
+
+    def test_schema_migration_preserves_legacy_rows_and_refuses_future_data(self):
+        with tempfile.TemporaryDirectory(prefix='pixel-layer-migration-') as name:
+            database = Path(name) / 'legacy.sqlite'
+            with sqlite3.connect(database) as db:
+                db.executescript("CREATE TABLE users(id INTEGER PRIMARY KEY,username TEXT,password_hash TEXT,created_at TEXT); CREATE TABLE rooms(id INTEGER PRIMARY KEY,name TEXT,owner_id INTEGER,width INTEGER,height INTEGER,state_json TEXT,visibility TEXT,created_at TEXT); INSERT INTO users VALUES(1,'Legacy','synthetic hash','2026-01-01');")
+                grid = json.dumps([['#ABCDEF'] * 16 for _ in range(16)])
+                db.execute('INSERT INTO rooms VALUES(1,?,1,16,16,?,?,?)', ('Kept', grid, 'private', '2026-01-01'))
+            before = protected_signature(database)
+            runtime = os.environ.get('PIXEL_NODE', shutil.which('node'))
+            command = [runtime, '-e', 'const {openDatabase}=require(process.argv[1]);openDatabase(process.argv[2]).close()', str(REPO / 'backend/storage.js'), str(database)]
+            subprocess.run(command, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            self.assertEqual(protected_signature(database, before['columns']), before)
+            with sqlite3.connect(database) as db:
+                self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 2)
+                self.assertIsNone(db.execute('SELECT layers_json FROM rooms').fetchone()[0])
+                db.execute('PRAGMA user_version=3')
+            self.assertNotEqual(subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE).returncode, 0)
+            self.assertEqual(protected_signature(database, before['columns']), before)
+
     def test_socket_setting_cannot_replace_a_regular_file(self):
         with tempfile.TemporaryDirectory(prefix='pixel-socket-guard-') as name:
             directory = Path(name)

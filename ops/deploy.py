@@ -1,6 +1,5 @@
 """Publish only Pixel Art; call as root with the prepared full commit SHA."""
 from pathlib import Path
-import hashlib
 import ipaddress
 import json
 import os
@@ -11,6 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from release_policy import assert_compatible, protected_signature
 
 assert os.geteuid() == 0, 'Run deployment with sudo'
 assert len(sys.argv) == 2 and re.fullmatch('[a-f0-9]{40}', sys.argv[1]), 'Supply the prepared full commit SHA'
@@ -36,12 +36,6 @@ def connected():
     result = run('ss', '-Htn', 'state', 'established', '( sport = :3000 )', capture_output=True, text=True)
     return bool(result.stdout.strip())
 
-def signature(file):
-    with sqlite3.connect(file.as_uri() + '?mode=ro', uri=True) as db:
-        records = db.execute('SELECT id,state_json FROM rooms ORDER BY id').fetchall()
-        users = db.execute('SELECT id,username,password_hash,created_at FROM users ORDER BY id').fetchall()
-        return (db.execute('SELECT count(*) FROM users').fetchone()[0], len(records), hashlib.sha256(json.dumps([users,records]).encode()).hexdigest())
-
 base.mkdir(parents=True, exist_ok=True)
 backups.mkdir(parents=True, exist_ok=True, mode=0o700)
 try:
@@ -51,6 +45,7 @@ except KeyError:
     account = pwd.getpwnam('pixelart')
 previous = base.joinpath('current').resolve() if base.joinpath('current').is_symlink() else None
 old_database = state / 'database.sqlite' if (state / 'database.sqlite').exists() else repo / 'backend/database.sqlite'
+assert_compatible(stage / 'release.json', old_database)
 if previous is None:
     assert not connected(), 'Active legacy clients: postpone cutover'
     # The legacy implementation writes cached canvases every 30 seconds.
@@ -81,7 +76,7 @@ guard_text = "map $http_upgrade $pixel_art_connection_upgrade { default upgrade;
 run('systemctl', 'stop', service)
 try:
     run('python3', str(repo / 'ops/backup.py'), '--source', str(old_database))
-    before = signature(old_database)
+    before = protected_signature(old_database)
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chown(state, account.pw_uid, account.pw_gid)
     state.chmod(0o700)
@@ -92,6 +87,10 @@ try:
                 src.backup(dst)
     os.chown(database, account.pw_uid, account.pw_gid)
     database.chmod(0o600)
+    # Migrate and verify while the service is stopped, before public clients can reconnect.
+    run('runuser', '-u', 'pixelart', '--', '/opt/pixel-art/runtime/node-v24.23.0-linux-x64/bin/node', '-e',
+        'const {openDatabase}=require(process.argv[1]);openDatabase(process.argv[2]).close()', str(release / 'backend/storage.js'), str(database))
+    assert protected_signature(database, before['columns']) == before, 'Migration changed existing account/artwork data'
     candidate = base / 'next'
     candidate.symlink_to(release)
     os.replace(candidate, base / 'current')
@@ -102,7 +101,6 @@ try:
     run('systemctl', 'daemon-reload')
     run('systemctl', 'start', service)
     run('curl', '--unix-socket', '/run/pixel-art/server.sock', '--fail', '--silent', '--show-error', 'http://localhost/api/health')
-    assert signature(database) == before, 'Migration changed existing account/artwork data'
     run('systemctl', 'reload', 'nginx')
     for name in ['pixel-art-backup.service','pixel-art-backup.timer','pixel-art-health.service','pixel-art-health.timer',
                  'pixel-art-offsite.service','pixel-art-offsite.timer','pixel-art-offsite-check.service','pixel-art-offsite-check.timer']:
@@ -121,7 +119,14 @@ except Exception:
         guard.unlink(missing_ok=True)
     else:
         guard.write_bytes(old_guard)
+    compatible_previous = False
     if previous is not None:
+        try:
+            assert_compatible(previous / 'release.json', state / 'database.sqlite')
+            compatible_previous = True
+        except Exception:
+            print('Previous release cannot read this schema; Pixel Art remains stopped for recovery', file=sys.stderr)
+    if compatible_previous:
         candidate = base / 'rollback'
         candidate.symlink_to(previous)
         os.replace(candidate, base / 'current')

@@ -77,3 +77,19 @@ Reference guidance: [Express production security](https://expressjs.com/en/advan
 This document records the baseline and intended controls. Completed fixes and
 verification evidence belong in the release record; it is not a claim that the
 application has no remaining vulnerabilities.
+
+## Layer release controls
+
+Layer structure mutations require owner role, session/Origin/CSRF checks,
+validated IDs and expected revisions. Pixel and history authorization is checked
+against the actual stored layer, including hidden/locked/deleted targets. Undo
+versions belong to a layer; full replacement advances an undo epoch. Malformed
+saved layer JSON produces a recoverable error without accepting overwrites.
+Public viewing includes hidden layers; this is explained next to the controls
+and in the privacy page. Visibility never grants/revokes room access.
+
+Capacity is bounded by both layer count and total pixels, body/file size, retained
+operations, snapshots and structural request IDs. Global draw/history work and
+room structure limits also cover expensive recomposition. Gallery SQL reads only
+metadata. Slow socket receivers are pruned on full-state refresh as well as paint.
+Deployment verifies old fields while stopped and refuses incompatible schemas.

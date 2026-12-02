@@ -45,8 +45,6 @@ paid services or new hosting provider is required.
 - Existing uncommitted loopback binding and analytics are preserved. No unrelated
   service, Cloudflare route, repository or project is changed.
 
-## Later product opportunities
-
 ## Layer release acceptance
 
 - Normalize existing canvases and v1 project files to a single Background layer
@@ -72,6 +70,6 @@ each uploaded recovery point with a downloaded restore rehearsal and checks
 freshness independently of application readiness. Local and remote retention are
 separate; network failure cannot prune recovery points.
 
-Animation frames/onion skin, layer collaboration, moderated community challenges,
+Animation frames/onion skin, moderated community challenges,
 sprite-sheet export and a public template library are separate future projects.
 They need format, moderation and resource-budget design before being promised.

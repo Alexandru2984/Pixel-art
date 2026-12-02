@@ -2,11 +2,12 @@
 const { DatabaseSync } = require("node:sqlite");
 const { mkdirSync, chmodSync } = require("node:fs");
 const path = require("node:path");
+const SCHEMA_VERSION = 2;
 function openDatabase(filename) {
   if (filename !== ":memory:")
     mkdirSync(path.dirname(filename), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(filename);
-  if (db.prepare("PRAGMA user_version").get().user_version > 2) {
+  if (db.prepare("PRAGMA user_version").get().user_version > SCHEMA_VERSION) {
     db.close();
     throw new Error("This application cannot open a newer database schema");
   }
@@ -61,7 +62,7 @@ function openDatabase(filename) {
     )
       db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
   }
-  db.exec("PRAGMA user_version=2");
+  db.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
   if (filename !== ":memory:") chmodSync(filename, 0o600);
   return {
     db,
@@ -84,4 +85,4 @@ function openDatabase(filename) {
     },
   };
 }
-module.exports = { openDatabase };
+module.exports = { openDatabase, SCHEMA_VERSION };

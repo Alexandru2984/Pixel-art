@@ -262,13 +262,11 @@ test("project import and visible or active-layer PNG exports preserve their pixe
   page,
 }) => {
   await page.goto("/demo");
-  await page
-    .locator('input[type="file"]')
-    .setInputFiles({
-      name: "two.pixel.json",
-      mimeType: "application/json",
-      buffer: Buffer.from(JSON.stringify(layeredFile())),
-    });
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "two.pixel.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(layeredFile())),
+  });
   await expect.poll(() => pixel(page)).toEqual([0, 0, 255, 255]);
   await page
     .getByRole("button", { name: "Export artwork", exact: true })
@@ -313,13 +311,11 @@ test("owner project replacement creates a recovery checkpoint and saves all laye
     l.state = [...l.state, ...Array(768).fill(null)];
   });
   file.state = file.layers[1].state;
-  await page
-    .locator('input[type="file"]')
-    .setInputFiles({
-      name: "two.pixel.json",
-      mimeType: "application/json",
-      buffer: Buffer.from(JSON.stringify(file)),
-    });
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "two.pixel.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
   await expect(page.getByRole("dialog")).toBeVisible();
   await page
     .getByRole("button", { name: "Import all layers", exact: true })

@@ -1,23 +1,28 @@
-# Pixel Art Studio 2.0 release evidence
+# Pixel Art Studio 2.1 release evidence
 
 Date: 2026-12-02 (Europe/Bucharest).
 
 ## Completed local verification
 
-- 17 backend integration/security cases, using temporary databases and ports.
-- 6 drawing-engine cases, including full 128×128 fill and non-square rotation.
-- 3 black-box operating checks: consistent WAL backup/14-copy retention, clean
+- 22 backend integration/security cases, using temporary databases and ports.
+- 10 drawing-engine cases, including layer composition, project normalization,
+  independent copies, full 128×128 fill and non-square rotation.
+- 6 black-box operating checks: consistent WAL backup/14-copy retention, clean
   startup/shutdown through a permission-restricted Unix socket, and refusal to
-  overwrite regular data files when a socket path is misconfigured.
+  overwrite regular data files, schema downgrade refusal, protected-field
+  verification and legacy migration/future-schema rejection.
 - 7 offsite recovery cases with real rclone encryption on a temporary local
   backend: round trip/retention/isolation, timestamp changes, same-size cloud
   corruption, damaged downloads, failed provider, unsafe
   encryption configuration, stale backups and concurrent snapshot rotation.
-- 11 Chromium product scenarios: search/favorites, local drawing/history/reload,
+  The encrypted round-trip fixture also preserves hidden layer JSON.
+- 16 Chromium product scenarios: search/favorites, local drawing/history/reload,
   keyboard/modal focus, private rooms/invitations/checkpoints, touch controls,
   320px layouts, PNG/project import/export, two authenticated collaborators,
   conditional undo, offline recovery, wheel zoom, server-provided SEO/private
-  indexing and creation of a private remix.
+  indexing and creation of a private remix, plus per-layer history/order/reload,
+  two-account layer recovery, visible/active PNG pixel comparisons, owner imports
+  and 320px layer controls.
 - Browser checks assert no uncaught application or console errors. Desktop and
   mobile screenshots were visually reviewed. TypeScript, ESLint, formatting,
   production build and both complete npm dependency audits passed.
@@ -46,7 +51,7 @@ CI uses pinned action commits, read-only checkout credentials, Node 24.23.0,
 locked installs, full dependency audits, behavior/browser checks and CodeQL's
 extended JavaScript/TypeScript security queries. It has no deploy credentials.
 
-## Public release
+## Initial public release 2.0
 
 Current application source is recorded in `/opt/pixel-art/current/release.json`;
 each root-owned release lives under `/opt/pixel-art/releases/<commit>`.
@@ -89,6 +94,19 @@ The final proxy template and deployment guard handling are tracked in `ops/`.
   Timestamp drift is reproduced locally; immutable retries tolerate metadata
   differences while same-size corruption still fails cryptographic verification.
 
+## Layer release 2.1
+
+- 61 isolated cases pass across backend, drawing engine, operating checks,
+  encrypted recovery and Chromium flows. New controls and snapshots were checked
+  at 320px and on desktop; screenshots were visually reviewed.
+- A consistent copy of the real database was migrated from schema 1 to 2 with
+  the target runtime user. Protected fields, account/room counts and visible
+  images matched; integrity/foreign-key checks passed. The rehearsal preserved
+  1 account and 2 rooms and did not mutate the production database.
+- The manifest obtains its schema version from storage. Deployment compares
+  protected fields while stopped, then starts the service. Incompatible automatic
+  downgrade/rollback is refused. See [the layer contract](LAYERS.md).
+
 ## Remaining limits
 
 This is one VPS and one SQLite writer, with deliberate capacity/rate budgets;
@@ -101,5 +119,5 @@ important. Operation history is bounded and transient reconnects reload state.
 
 The audit combines source/configuration review, dependency advisories and isolated
 regression/abuse tests. It is not a claim that every possible vulnerability has
-been ruled out. Animation/layers and moderated community challenges remain future
+been ruled out. Animation and moderated community challenges remain future
 product work, not shipped features.

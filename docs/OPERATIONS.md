@@ -34,9 +34,10 @@ In local development the same entry point defaults to loopback TCP.
    frontend build. Commit the reviewed source. Do not build over the served assets.
 2. `python3 ops/prepare-release.py` builds `.preview-dist`, copies reviewed backend
    files and installs production-only dependencies in `.releases/<commit>/`.
-3. `sudo python3 ops/deploy.py <commit>` validates that prepared release, waits for
-   a quiet old service, preserves a consistent database backup, publishes immutable
-   files and switches only Pixel Art's service/vhost. The source remains on disk.
+3. `sudo python3 ops/deploy.py <commit>` validates release/database compatibility,
+   preserves a consistent backup and migrates while the service is stopped.
+   Protected account and room fields are compared before clients can reconnect.
+   It publishes immutable files and switches only Pixel Art's service/vhost.
 4. Verify readiness, public headers, the anonymous gallery/editor, socket upgrade
    and preserved account/room counts. Production checks must never draw on existing
    artwork or use existing accounts as test fixtures.
@@ -140,9 +141,12 @@ real cloud credentials or production data:
 
 ## Rollback and incidents
 
-Preserve the current database before every rollback. Version 2 releases use an
-additive schema; select a reviewed compatible release using the `current` symlink,
-then restart this service. Do not roll back to the unauthenticated legacy server
+Preserve the current database before every rollback. Studio 2.1 uses schema 2;
+Studio 2.0 manifests declare schema 1 and cannot operate layered projects safely.
+The deploy helper rejects older schemas before stopping a live service, and also
+refuses incompatible automatic rollback after migration. Keep the service stopped
+for repair if no compatible previous release exists. Select a reviewed compatible
+release using the `current` symlink, then restart. Do not roll back to the unauthenticated legacy server
 on the public domain. If the first upgrade fails, keep Pixel Art stopped and repair
 or restore in maintenance; unrelated projects continue serving normally.
 
