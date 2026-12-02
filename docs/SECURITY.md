@@ -93,3 +93,20 @@ operations, snapshots and structural request IDs. Global draw/history work and
 room structure limits also cover expensive recomposition. Gallery SQL reads only
 metadata. Slow socket receivers are pruned on full-state refresh as well as paint.
 Deployment verifies old fields while stopped and refuses incompatible schemas.
+
+## Animation release controls
+
+Schema 3 scopes paint, conditional history and deletion by frame/layer IDs.
+Frames have independently validated stacks, unique frame IDs, 40–2000 ms timing,
+a maximum of 16 frames and the same 65,536 total layer-pixel budget. Legacy
+clients cannot flatten multi-frame projects through obsolete paint/import/restore
+requests. Structural changes retain owner checks, revisions, bounded idempotency
+and full-animation recovery checkpoints. Global work limits conservatively charge
+all frame stacks before allocation; PNG sheets have output dimension/pixel limits.
+Onion skin is display-only, and playback requires a user action.
+
+Stopped-service verification may create SQLite sidecars as root. The deploy helper
+returns database/WAL/SHM/journal ownership and mode to the application account before
+migration and startup, using O_NOFOLLOW and regular-file checks. Regression checks
+reject a synthetic sidecar symlink without changing its target. Encrypted recovery
+fixtures preserve schema 3, frame timings and hidden layer pixels.

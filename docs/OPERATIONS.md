@@ -141,12 +141,15 @@ real cloud credentials or production data:
 
 ## Rollback and incidents
 
-Preserve the current database before every rollback. Studio 2.1 uses schema 2;
-Studio 2.0 manifests declare schema 1 and cannot operate layered projects safely.
+Preserve the current database before every rollback. Studio 2.2 uses schema 3;
+Studio 2.1/schema 2 and Studio 2.0/schema 1 cannot operate animation projects safely.
 The deploy helper rejects older schemas before stopping a live service, and also
 refuses incompatible automatic rollback after migration. Keep the service stopped
 for repair if no compatible previous release exists. Select a reviewed compatible
-release using the `current` symlink, then restart. Do not roll back to the unauthenticated legacy server
+release using the `current` symlink, then restart. Stopped-service checks can create root-owned SQLite WAL sidecars;
+the deploy helper returns the database and sidecars to the app account using
+file descriptors with no symlink following before migration and startup.
+Do not roll back to the unauthenticated legacy server
 on the public domain. If the first upgrade fails, keep Pixel Art stopped and repair
 or restore in maintenance; unrelated projects continue serving normally.
 

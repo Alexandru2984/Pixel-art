@@ -63,8 +63,6 @@ paid services or new hosting provider is required.
 - Prepare a verified backup and schema-aware deployment/rollback guard before
   production rollout. Push after source, browser and live checks are complete.
 
-## Later product opportunities
-
 ## Animation release acceptance
 
 - Normalize older canvases/projects to one frame, preserving existing stored
@@ -89,6 +87,6 @@ each uploaded recovery point with a downloaded restore rehearsal and checks
 freshness independently of application readiness. Local and remote retention are
 separate; network failure cannot prune recovery points.
 
-Animation frames/onion skin, moderated community challenges,
-sprite-sheet export and a public template library are separate future projects.
+GIF/video export, layer merging, moderated community challenges
+and a public template library are separate future projects.
 They need format, moderation and resource-budget design before being promised.

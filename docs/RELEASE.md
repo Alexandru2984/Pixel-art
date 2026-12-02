@@ -1,4 +1,4 @@
-# Pixel Art Studio 2.1 release evidence
+# Pixel Art Studio 2.2 release evidence
 
 Date: 2026-12-02 (Europe/Bucharest).
 
@@ -119,6 +119,28 @@ The final proxy template and deployment guard handling are tracked in `ops/`.
   foreign keys were checked, counts remain 1 account / 2 rooms, and four cloud
   recovery points were retained at rollout. App and offsite checks returned exit 0.
 
+## Animation release 2.2
+
+- 77 isolated cases pass: 28 backend, 14 drawing/animation engine, 7 operating,
+  7 encrypted recovery and 21 Chromium product scenarios. Animation coverage
+  includes repeated layer IDs across frames, conditional history, stale/hostile
+  structure requests, full-animation checkpoints/remixes, bounded files/wire
+  packets, exact PNG sheet pixels and timing maps, manual preview/onion skin,
+  local reload and 320px frame controls.
+- Existing layer/browser cases still pass. Browser checks reject console and
+  uncaught application errors. The mobile timeline screenshot was visually reviewed.
+- A consistent copy of the real schema-2 database migrated to schema 3 under the
+  app account. All prior account/room fields matched, including permission and
+  hidden-layer data; 1 account and 2 rooms were preserved. Integrity/FK checks
+  passed and first-frame normalization retained the existing pixels.
+- The rehearsal exposed root-owned WAL sidecars from stopped-service read checks.
+  Deployment now safely returns SQLite files to the app account before migration
+  and startup. Native reopen after a root verification was rehearsed successfully;
+  a separate regression rejects symbolic links without changing their targets.
+- Real local rclone encryption tests now recover schema 3, both frame durations
+  and hidden layer pixels. Production rollout/recovery evidence is recorded below
+  after the live checks. See [ANIMATION.md](ANIMATION.md) for the public contract.
+
 ## Remaining limits
 
 This is one VPS and one SQLite writer, with deliberate capacity/rate budgets;
@@ -131,5 +153,5 @@ important. Operation history is bounded and transient reconnects reload state.
 
 The audit combines source/configuration review, dependency advisories and isolated
 regression/abuse tests. It is not a claim that every possible vulnerability has
-been ruled out. Animation and moderated community challenges remain future
-product work, not shipped features.
+been ruled out. GIF/video encoders, layer merging and moderated community
+challenges remain future product work.
