@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Play, Pause, Plus, Copy, Settings2, Layers2 } from "lucide-react";
-import { composite, frameCells } from "../editor";
-import type { Frame, FrameAction, Pixel } from "../editor";
+import { animationFrameAt, composite, frameCells } from "../editor";
+import type { Frame, FrameAction, Layer, Pixel } from "../editor";
 import type { RoomData } from "../useRoom";
 import { IconButton, Modal } from "./UI";
 
@@ -65,24 +65,22 @@ function Preview({
   useEffect(() => {
     if (!playing) return;
     let handle = 0,
-      start: number | null = null;
+      start: number | null = null,
+      displayed: Layer[] | null = null;
     const tick = (now: number) => {
       if (start === null) start = now;
       const r = data.current,
-        total = r.frames.reduce((n, f) => n + f.duration, 0);
-      let elapsed = (now - start) % total,
-        frame = r.frames[0];
-      for (const f of r.frames) {
-        frame = f;
-        if (elapsed < f.duration) break;
-        elapsed -= f.duration;
+        frame = animationFrameAt(r.frames, now - start);
+      // Frame layers are replaced on edits, including collaborative updates.
+      if (displayed !== frame.layers) {
+        paint(
+          canvas.current,
+          composite(frame.layers, r.width * r.height),
+          r.width,
+          r.height,
+        );
+        displayed = frame.layers;
       }
-      paint(
-        canvas.current,
-        composite(frame.layers, r.width * r.height),
-        r.width,
-        r.height,
-      );
       handle = requestAnimationFrame(tick);
     };
     handle = requestAnimationFrame(tick);

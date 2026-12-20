@@ -24,6 +24,14 @@ stored pixels nor exported images. `,` / `.` select the previous/next frame;
 Space toggles playback outside text fields, dialogs and native button/link actions.
 Mouse/touch controls and the timeline work at 320px.
 
+The studio and template previews choose the frame by elapsed playback time and
+repaint when its layer stack changes. Incoming edits to the displayed frame are
+rendered during playback. Onion-skin composition is reused until its source
+layers or canvas dimensions change. The drawing preview reuses the committed
+composite and recomputes layer visibility only at the coordinates in the draft.
+See [Canvas preview measurements](benchmarks/canvas-preview.md) for the measured
+effect of these changes.
+
 ## Editable files and PNG
 
 New `.pixel.json` files use `pixel-art-v3` with `name`, `width`, `height`, `state`

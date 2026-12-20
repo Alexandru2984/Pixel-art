@@ -7,7 +7,7 @@ import {
   rectangle,
   inside,
   moveSelection,
-  composite,
+  compositeDraft,
 } from "../editor";
 import type { Change, Pixel, Point, Rect, Tool, Layer } from "../editor";
 import type { RoomData, Cursor } from "../useRoom";
@@ -77,22 +77,13 @@ export default function DrawingCanvas(p: Props) {
     const ctx = canvas.current?.getContext("2d");
     if (!ctx) return;
     const image = ctx.createImageData(p.room.width, p.room.height);
-    const layers =
+    const pixels =
       draft.size &&
       gesture.current?.frameId === p.room.activeFrameId &&
       gesture.current.layerId === p.layer.id
-        ? p.room.layers.map((l) =>
-            l.id === p.layer.id
-              ? {
-                  ...l,
-                  state: l.state.map((c, i) =>
-                    draft.has(i) ? draft.get(i)! : c,
-                  ),
-                }
-              : l,
-          )
-        : p.room.layers;
-    composite(layers, p.room.width * p.room.height).forEach((c, i) => {
+        ? compositeDraft(p.room.layers, p.room.state, p.layer.id, draft)
+        : p.room.state;
+    pixels.forEach((c, i) => {
       if (c) {
         image.data[i * 4] = parseInt(c.slice(1, 3), 16);
         image.data[i * 4 + 1] = parseInt(c.slice(3, 5), 16);
@@ -108,6 +99,7 @@ export default function DrawingCanvas(p: Props) {
     ctx.putImageData(image, 0, 0);
   }, [
     p.room.layers,
+    p.room.state,
     p.room.width,
     p.room.height,
     p.room.activeFrameId,

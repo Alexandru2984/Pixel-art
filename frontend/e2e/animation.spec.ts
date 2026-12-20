@@ -86,12 +86,12 @@ function fixture() {
     ],
   };
 }
-async function openFixture(page: Page) {
+async function openFixture(page: Page, project = fixture()) {
   await page.goto("/demo");
   await page.locator('input[type="file"]').setInputFiles({
     name: "flipbook.pixel.json",
     mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(fixture())),
+    buffer: Buffer.from(JSON.stringify(project)),
   });
   await expect(
     page.getByRole("button", { name: "Select frame 2: Blue", exact: true }),
@@ -242,6 +242,45 @@ test("preview plays manually without changing the editable frame or restarting o
   await expect(
     page.getByRole("button", { name: "Select frame 2: Blue", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
+});
+
+test("animation preview repaints only when the displayed artwork changes", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const project = fixture();
+  for (const frame of project.frames) frame.duration = 2000;
+  await openFixture(page, project);
+  const preview = page.getByLabel("Animation preview", { exact: true });
+  await preview.evaluate((element) => {
+    const canvas = element as HTMLCanvasElement;
+    const ctx = canvas.getContext("2d")!;
+    const paint = ctx.putImageData.bind(ctx);
+    canvas.dataset.paints = "0";
+    ctx.putImageData = (image, x, y) => {
+      canvas.dataset.paints = String(Number(canvas.dataset.paints) + 1);
+      paint(image, x, y);
+    };
+  });
+  await page
+    .getByRole("button", { name: "Play animation", exact: true })
+    .click();
+  await expect
+    .poll(async () => Number(await preview.getAttribute("data-paints")))
+    .toBeGreaterThan(0);
+  await page.clock.pauseAt(new Date(Date.now() + 250));
+  const before = Number(await preview.getAttribute("data-paints"));
+  await page.clock.runFor(500);
+  const renders = Number(await preview.getAttribute("data-paints")) - before;
+  console.log(`Stable animation frame: ${renders} Canvas writes in 500 ms`);
+  expect(renders).toBe(0);
+  await draw(page);
+  await page.clock.runFor(64);
+  expect(await pixel(page, true)).toEqual([201, 255, 112, 255]);
+  await page.clock.runFor(2000);
+  expect(await pixel(page, true)).toEqual([0, 0, 0, 0]);
+  await page.clock.runFor(2000);
+  expect(await pixel(page, true)).toEqual([201, 255, 112, 255]);
 });
 
 test("two accounts paint different frames and recover a deleted frame with conditional history", async ({

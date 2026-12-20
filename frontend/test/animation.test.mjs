@@ -8,8 +8,28 @@ import {
   projectFile,
   sheetLayout,
   availableLayerLimit,
+  animationFrameAt,
 } from "../src/editor.ts";
 const first = () => baseFrame([baseLayer(Array(256).fill(null))]);
+test("animation timing selects frames at exact boundaries and wraps after each loop", () => {
+  const a = { ...first(), duration: 100 };
+  const b = { ...first(), id: "second", duration: 300 };
+  const c = { ...first(), id: "third", duration: 40 };
+  const frames = [a, b, c];
+  for (const [elapsed, expected] of [
+    [0, a],
+    [99, a],
+    [100, b],
+    [399, b],
+    [400, c],
+    [439, c],
+    [440, a],
+    [540, b],
+    [880, a],
+  ])
+    A.equal(animationFrameAt(frames, elapsed), expected);
+  A.equal(animationFrameAt([a], 5000), a);
+});
 test("frames duplicate independent stacks, preserve durations and keep a final frame", () => {
   const source = first();
   source.layers[0].state[0] = "#ff0000";

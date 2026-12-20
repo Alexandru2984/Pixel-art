@@ -72,6 +72,41 @@ export function composite(layers: Layer[], length: number): Pixel[] {
         if (layer.state[i] !== null) state[i] = layer.state[i];
   return state;
 }
+export function compositeDraft(
+  layers: Layer[],
+  compositeState: Pixel[],
+  layerId: string,
+  draft: ReadonlyMap<number, Pixel>,
+): Pixel[] {
+  if (!draft.size) return compositeState;
+  const state = compositeState.slice();
+  for (const [i, color] of draft) {
+    state[i] = null;
+    // Only the edited coordinates can differ from the committed composite.
+    for (let l = layers.length - 1; l >= 0; l--) {
+      const layer = layers[l];
+      if (!layer.visible) continue;
+      const pixel = layer.id === layerId ? color : layer.state[i];
+      if (pixel !== null) {
+        state[i] = pixel;
+        break;
+      }
+    }
+  }
+  return state;
+}
+export function animationFrameAt(frames: Frame[], elapsed: number): Frame {
+  const total = frames.reduce(
+    (duration, frame) => duration + frame.duration,
+    0,
+  );
+  let remaining = elapsed % total;
+  for (const frame of frames) {
+    if (remaining < frame.duration) return frame;
+    remaining -= frame.duration;
+  }
+  return frames[0];
+}
 export function baseLayer(state: Pixel[]): Layer {
   return {
     id: "base",

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Play, Pause } from "lucide-react";
-import { composite } from "../editor";
-import type { Project } from "../editor";
+import { animationFrameAt, composite } from "../editor";
+import type { Layer, Project } from "../editor";
 export default function ProjectPreview({
   project,
   controls = false,
@@ -15,18 +15,17 @@ export default function ProjectPreview({
     const ctx = ref.current?.getContext("2d");
     if (!ctx) return;
     let handle = 0,
-      start: number | null = null;
+      start: number | null = null,
+      displayed: Layer[] | null = null;
     const draw = (now: number) => {
       if (start === null) start = now;
       let state = project.state;
       if (playing && project.frames && project.frames.length > 1) {
-        const total = project.frames.reduce((n, f) => n + f.duration, 0);
-        let elapsed = (now - start) % total;
-        for (const f of project.frames) {
-          state = composite(f.layers, project.width * project.height);
-          if (elapsed < f.duration) break;
-          elapsed -= f.duration;
-        }
+        const frame = animationFrameAt(project.frames, now - start);
+        handle = requestAnimationFrame(draw);
+        if (displayed === frame.layers) return;
+        displayed = frame.layers;
+        state = composite(frame.layers, project.width * project.height);
       }
       const image = ctx.createImageData(project.width, project.height);
       state.forEach((c, i) => {
@@ -37,8 +36,6 @@ export default function ProjectPreview({
         image.data[i * 4 + 3] = 255;
       });
       ctx.putImageData(image, 0, 0);
-      if (playing && (project.frames?.length || 1) > 1)
-        handle = requestAnimationFrame(draw);
     };
     draw(performance.now());
     return () => cancelAnimationFrame(handle);

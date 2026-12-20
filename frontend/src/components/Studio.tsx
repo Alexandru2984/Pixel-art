@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useNavigate, useParams, useLocation } from "react-router-dom";
 import {
@@ -102,6 +102,20 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
   canvasState.current = r;
   const activeLayer =
     r?.layers.find((l) => l.id === state.activeLayerId) || r?.layers[0];
+  const onionLayers =
+    onion && r && r.frames.length > 1
+      ? r.frames[
+          (r.frames.findIndex((f) => f.id === r.activeFrameId) +
+            r.frames.length -
+            1) %
+            r.frames.length
+        ].layers
+      : null;
+  const pixelCount = r ? r.width * r.height : 0;
+  const onionPixels = useMemo(
+    () => (onionLayers ? composite(onionLayers, pixelCount) : null),
+    [onionLayers, pixelCount],
+  );
   const roomEditable =
     !!r &&
     !state.pending &&
@@ -754,19 +768,7 @@ export default function Studio({ demo = false }: { demo?: boolean }) {
             mirrorX={mirrorX}
             mirrorY={mirrorY}
             grid={grid}
-            onion={
-              onion && r.frames.length > 1
-                ? composite(
-                    r.frames[
-                      (r.frames.findIndex((f) => f.id === r.activeFrameId) +
-                        r.frames.length -
-                        1) %
-                        r.frames.length
-                    ].layers,
-                    r.width * r.height,
-                  )
-                : null
-            }
+            onion={onionPixels}
             canEdit={canEdit}
             selection={selection}
             setSelection={setSelection}

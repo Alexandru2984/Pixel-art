@@ -98,6 +98,37 @@ test("template discovery, favorites, palette variants and shared links keep full
   ).toBeNull();
 });
 
+test("template animation renders only the frames that are displayed", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.goto("/templates?template=bouncing-slime");
+  const preview = page.getByRole("dialog").locator("canvas");
+  await preview.evaluate((element) => {
+    const canvas = element as HTMLCanvasElement;
+    const ctx = canvas.getContext("2d")!;
+    const paint = ctx.putImageData.bind(ctx);
+    canvas.dataset.paints = "0";
+    ctx.putImageData = (image, x, y) => {
+      canvas.dataset.paints = String(Number(canvas.dataset.paints) + 1);
+      paint(image, x, y);
+    };
+  });
+  await page
+    .getByRole("button", { name: "Preview animation", exact: true })
+    .click();
+  await expect
+    .poll(async () => Number(await preview.getAttribute("data-paints")))
+    .toBeGreaterThan(0);
+  await page.clock.pauseAt(new Date(Date.now() + 250));
+  const before = Number(await preview.getAttribute("data-paints"));
+  await page.clock.runFor(500);
+  const renders = Number(await preview.getAttribute("data-paints")) - before;
+  console.log(`Template animation: ${renders} Canvas writes in 500 ms`);
+  expect(renders).toBeGreaterThanOrEqual(3);
+  expect(renders).toBeLessThanOrEqual(5);
+});
+
 test("a template keeps the old draft and device projects support rename, duplicate, download, delete and reopen", async ({
   page,
 }) => {

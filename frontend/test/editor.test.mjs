@@ -11,6 +11,7 @@ import {
   baseLayer,
   changeLayers,
   composite,
+  compositeDraft,
   layerLimit,
 } from "../src/editor.ts";
 test("continuous lines cover each step in every octant", () => {
@@ -52,6 +53,46 @@ test("layer composition reveals lower pixels when an upper layer is erased or hi
     )[0],
     null,
   );
+});
+
+test("sparse drawing previews match full layer composition without changing source pixels", () => {
+  const layers = [
+    { ...baseLayer(Array(256).fill("#aa0000")), id: "bottom" },
+    { ...baseLayer(Array(256).fill(null)), id: "middle" },
+    { ...baseLayer(Array(256).fill("#00aa00")), id: "hidden", visible: false },
+    { ...baseLayer(Array(256).fill(null)), id: "top" },
+  ];
+  layers[1].state[0] = "#00ff00";
+  layers[3].state[0] = "#0000ff";
+  layers[0].state[3] = null;
+  layers[3].state[3] = "#0000ff";
+  const base = composite(layers, 256);
+  const original = JSON.stringify(layers);
+  const draft = new Map([
+    [0, null],
+    [1, "#abcdef"],
+    [3, null],
+    [255, "#123456"],
+  ]);
+  for (const active of layers) {
+    const changed = layers.map((layer) =>
+      layer.id === active.id
+        ? {
+            ...layer,
+            state: layer.state.map((color, i) =>
+              draft.has(i) ? draft.get(i) : color,
+            ),
+          }
+        : layer,
+    );
+    A.deepEqual(
+      compositeDraft(layers, base, active.id, draft),
+      composite(changed, 256),
+    );
+  }
+  A.equal(compositeDraft(layers, base, "top", new Map()), base);
+  A.equal(JSON.stringify(layers), original);
+  A.deepEqual(base, composite(layers, 256));
 });
 
 test("layer duplication is independent, ordering is stable and capacity is bounded", () => {
